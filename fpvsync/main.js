@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+// macOS: Premiere started from the Dock has no Homebrew in PATH (ffmpeg/ffprobe)
+if (process.platform === 'darwin') process.env.PATH = '/opt/homebrew/bin:/usr/local/bin:' + (process.env.PATH || '');
 
 const panelDir = fs.realpathSync(path.dirname(
   decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, '$1')));
@@ -23,6 +25,55 @@ function logLine(s) {
 }
 
 const $ = (id) => document.getElementById(id);
+
+// ---- FPV Sync Crop Helper: Premiere 2027 doesn't let this panel add effects any more, so a small UXP
+// panel (uxp-crop-helper) does it. It asks this server (127.0.0.1 only) for jobs every half second.
+const CROP_PORT = 47653;
+const helper = { lastPoll: 0, queue: [], waiting: {}, n: 0 };
+try {
+  require('http').createServer((req, res) => {
+    // web pages can reach 127.0.0.1 too: they can't send this header without a preflight (refused below),
+    // and the Host check stops a web address made to point here
+    const host = String(req.headers.host || '');
+    if (req.headers['x-fpv-sync'] !== '1' || (host !== `127.0.0.1:${CROP_PORT}` && host !== `localhost:${CROP_PORT}`)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/job') {
+      helper.lastPoll = Date.now();
+      const job = helper.queue.shift();
+      res.writeHead(job ? 200 : 204, { 'Content-Type': 'application/json' });
+      res.end(job ? JSON.stringify(job) : '');
+    } else if (req.method === 'POST' && req.url === '/done') {
+      let body = '';
+      req.on('data', (d) => { body += d; if (body.length > 1e6) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const msg = JSON.parse(body), w = helper.waiting[msg.id];
+          if (w) { delete helper.waiting[msg.id]; w(msg.results || []); }
+        } catch (e) {}
+        res.writeHead(200); res.end('ok');
+      });
+    } else { res.writeHead(404); res.end(); }
+  }).on('error', (e) => logLine('crop helper server: ' + e.message)).listen(CROP_PORT, '127.0.0.1');
+} catch (e) { logLine('crop helper server: ' + e.message); }
+const helperAlive = () => Date.now() - helper.lastPoll < 3000;
+// clips: [{ path, track, start (ticks), tol (ticks) }] -> the helper's results, or null without an answer
+function helperAddCrop(clips, timeoutMs) { return helperJob({ kind: 'crop', clips }, timeoutMs); }
+function helperJob(job, timeoutMs) {
+  return new Promise((resolve) => {
+    const id = 'job' + (++helper.n);
+    const t = setTimeout(() => {
+      delete helper.waiting[id];
+      helper.queue = helper.queue.filter((j) => j.id !== id);
+      resolve(null);
+    }, timeoutMs);
+    helper.waiting[id] = (r) => { clearTimeout(t); resolve(r); };
+    helper.queue.push(Object.assign({ id }, job));
+  });
+}
+const SELECT_ALL = process.platform === 'darwin' ? '⌘A' : 'Ctrl+A';   // the shortcut named in the help texts
 // the version at the top, from the panel's own manifest (so it can't go out of date)
 try {
   const mv = /ExtensionBundleVersion="([^"]+)"/.exec(fs.readFileSync(path.join(panelDir, 'CSXS', 'manifest.xml'), 'utf8'));
@@ -60,7 +111,8 @@ $('stop').addEventListener('click', () => {
   } else if (active.stop === 1) {
     active.stop = 2;
     $('stoptxt').textContent = 'Cancelling…';
-    cp.exec(`taskkill /pid ${active.child.pid} /T /F`, { windowsHide: true }, () => {});
+    if (process.platform === 'win32') cp.exec(`taskkill /pid ${active.child.pid} /T /F`, { windowsHide: true }, () => {});
+    else { try { active.child.kill('SIGKILL'); } catch (e) {} }
   }
 });
 
@@ -264,7 +316,12 @@ function writeSkip() {
 }
 async function showInTimeline(p) {
   const out = String(await evalES(`fpv_show(${JSON.stringify(p)})`));
-  if (out === 'missing') status(`${base(p)} isn't in the sequence right now.`, 'blocked');
+  if (out === 'missing') return status(`${base(p)} isn't in the sequence right now.`, 'blocked');
+  // Premiere 2027 ignores selecting from here: the Crop Helper (UXP) selects the clip when it's open
+  if (helperAlive() && out.startsWith('ok: ')) {
+    const r = await helperJob({ kind: 'select', clips: [{ path: p, start: Number(out.slice(4)), tol: 1000 }] }, 5000);
+    if (!r || !r[0] || !r[0].ok) logLine('select: ' + JSON.stringify(r));
+  }
 }
 $('files').addEventListener('click', (e) => {
   const row = e.target.closest('.row');
@@ -331,7 +388,7 @@ async function busy(fn) {
 // ---- actions: the three buttons are a menu (the picked one is blue); Start is the only way to run one.
 const ACTIONS = {
   build: { start: 'Start matching',
-    help: 'Select your HD, DVR and stickcam footage in the timeline (Ctrl+A for everything), set what each camera ' +
+    help: `Select your HD, DVR and stickcam footage in the timeline (${SELECT_ALL} for everything), set what each camera ` +
           'is below, then Start. Flights are matched, synced and laid out in recording order where the selection ' +
           "was; clips you didn't select are never changed." },
   sync: { start: 'Start syncing',
@@ -348,15 +405,27 @@ let action = 'build';
 // files' metadata, one row per camera and resolution) and follows the selection in Premiere. The user sets
 // each one's role, which is remembered for that camera; nothing is guessed (a new camera starts on "Choose…").
 const ROLE_OPTS = [['dvr', 'DVR'], ['hd', 'HD'], ['stick', 'Stickcam'], ['leave', 'None']];
-const EMPTY_MSG = 'Select the clips in the timeline (Ctrl+A for everything).';
+const EMPTY_MSG = `Select the clips in the timeline (${SELECT_ALL} for everything).`;
 const cams = { groups: [], ctx: null, sig: null, busy: false, again: false, startAfter: false, chosen: {}, note: '' };
 
 function rolesNow() {                       // { camera key: role } as the list shows it
   return Object.fromEntries(cams.groups.map((g) => [g.key, cams.chosen[g.key] || g.role || '']));
 }
-function micPaths() {                       // the DVR files whose audio you keep (goggles with a mic)
+function micPaths() {                       // the DVR files whose sound may help matching (goggles with a mic)
+  // all of them: the Audio button only decides what stays in the timeline. Some flights match by the
+  // goggles' sound alone, and the sound match has thresholds that silence shouldn't pass.
   const roles = rolesNow();
-  return cams.groups.filter((g) => roles[g.key] === 'dvr' && audioKept(g.key)).flatMap((g) => g.paths || []);
+  return cams.groups.filter((g) => roles[g.key] === 'dvr').flatMap((g) => g.paths || []);
+}
+// the files whose audio you removed (any camera with a role), and taking it out of the timeline
+function mutedPaths() {
+  const roles = rolesNow();
+  return cams.groups.filter((g) => roles[g.key] && roles[g.key] !== 'leave' && !audioKept(g.key)).flatMap((g) => g.paths || []);
+}
+async function dropAudio(paths, fromTicks, toTicks) {
+  if (!paths.length) return;
+  const out = String(await evalES(`fpv_dropAudioPaths(${JSON.stringify([...new Set(paths)].join('\n'))}, ${fromTicks}, ${toTicks})`));
+  if (!out.startsWith('ok')) logLine('drop audio: ' + out);
 }
 function roleOfPath() {                     // { file: role } for the files in the selection
   const roles = rolesNow(), out = {};
@@ -368,7 +437,8 @@ function readyCheck() {                     // every camera needs a role; Match 
   const why = !roles.length ? ''
     : roles.some((r) => !r) ? 'Choose what each camera is.'
     : action === 'place'
-      ? (!roles.some((r) => r === 'dvr' || r === 'stick') ? 'Set a camera to DVR (or Stickcam): those go in the corners.' : '')
+      ? (!roles.some((r) => laidKind(r)) && !rotSet.on
+          ? 'Nothing to lay out: every camera in the selection is on Auto below.' : '')
     : !roles.includes('hd') ? 'Set at least one camera to HD: the DVR and stickcam are synced to it.'
     : '';
   $('camgo').disabled = prog.running || !roles.length || !!why;
@@ -387,16 +457,28 @@ function drawPicker() {
       return `<div class="cam"><span class="nm"><b>${esc(g.name)}</b>
       <span class="sub">${g.clips} clip${g.clips === 1 ? '' : 's'} · ${esc(g.formats.join(', '))}</span>
       <span class="why">${esc(g.folders.join(', '))}${g.known ? '' : ' · <i>new camera</i>'}</span></span>
-      ${role === 'dvr' ? `<button class="snd${audioKept(g.key) ? '' : ' off'}" data-k="${k}"${prog.running ? ' disabled' : ''}
-        title="${audioKept(g.key) ? 'Click to remove the DVR audio (goggles without a mic record silence)'
-                                    : 'Click to keep the DVR audio (goggles with a mic)'}">` +
+      ${role && role !== 'leave' ? `<button class="snd${audioKept(g.key) ? '' : ' off'}" data-k="${k}"${prog.running ? ' disabled' : ''}
+        title="${role === 'dvr'
+          ? (audioKept(g.key) ? 'Click to remove the DVR audio from the timeline (it is still used for matching)'
+                              : 'Click to keep the DVR audio in the timeline')
+          : (audioKept(g.key) ? "Click to remove this camera's audio from the timeline (it is still used for syncing)"
+                              : "Click to keep this camera's audio in the timeline")}">` +
         `${audioKept(g.key) ? ICON_SPK + 'Audio kept' : ICON_MUTE + 'Audio removed'}</button>` : ''}
+      ${rotSet.on && role && role !== 'leave' ? `<select class="rot" data-k="${k}" title="Auto rotate: detect which way up, or set this camera's turn by hand"` +
+        `${prog.running ? ' disabled' : ''}>` + ROT_OPTS.map(([v, t]) =>
+          `<option value="${v}"${String(rotSet.cam[g.key] || 'auto') === v ? ' selected' : ''}>${t}</option>`).join('') +
+        '</select>' : ''}
       <select class="role ${role || 'none'}" data-k="${k}"${prog.running ? ' disabled' : ''}>` +
       (role ? '' : '<option value="" selected disabled>Choose…</option>') +
       ROLE_OPTS.map(([v, t]) => `<option value="${v}"${v === role ? ' selected' : ''}>${t}</option>`).join('') +
       `</select></div>`;
     }).join('');
-    $('camlist').querySelectorAll('select').forEach((s) => s.addEventListener('change', () => {
+    $('camlist').querySelectorAll('select.rot').forEach((s) => s.addEventListener('change', () => {
+      const key = cams.groups[Number(s.dataset.k)].key;
+      if (s.value === 'auto') delete rotSet.cam[key]; else rotSet.cam[key] = Number(s.value);
+      savePip();
+    }));
+    $('camlist').querySelectorAll('select.role').forEach((s) => s.addEventListener('change', () => {
       s.className = 'role ' + s.value;
       cams.chosen[cams.groups[Number(s.dataset.k)].key] = s.value;
       drawPicker();                            // the Audio button follows the DVR role
@@ -409,7 +491,54 @@ function drawPicker() {
     }));
   }
   readyCheck();
+  drawRot();
   if (typeof drawPip === 'function') drawPip();
+}
+// ---- Auto rotate: the tickbox above the PiP Layout. When on, every action first finds which way up each
+// clip is (fpvsync.py, mode "orient") and turns it upright in Premiere (Motion > Rotation).
+const ROT_OPTS = [['auto', 'Auto ↻'], ['0', '0°'], ['90', '90°'], ['180', '180°'], ['270', '270°']];
+function drawRot() {
+  const box = $('rotbox');
+  if (!box) return;
+  if (!cams.groups.length) { box.innerHTML = ''; box.className = ''; return; }
+  box.className = 'pipbox' + (rotSet.on ? '' : ' off');
+  box.innerHTML = `<label><input type="checkbox" id="roton"${rotSet.on ? ' checked' : ''}${prog.running ? ' disabled' : ''}>` +
+    'Auto rotate</label><div class="body"><div class="pipnote">Each clip is turned upright (0/90/180/270°), found by ' +
+    'where the sky and the ground are. Pick a turn next to a camera to set it by hand; it is remembered.</div></div>';
+  $('roton').addEventListener('change', (e) => { rotSet.on = e.target.checked; savePip(); drawPicker(); });
+}
+// { file: { deg, how } } for the files, or {} when Auto rotate is off
+async function orientFor(paths) {
+  const role = roleOfPath();                   // cameras set to None (or not set yet) are left as they are
+  paths = paths.filter((p) => role[p] && role[p] !== 'leave');
+  if (!rotSet.on || !paths.length) return {};
+  bar(undefined, 'Auto rotate: finding which way up each clip is');
+  const groups = Object.fromEntries(cams.groups.map((g) => [g.key, g.paths || []]));
+  const res = await runPython({ mode: 'orient', paths: [...new Set(paths)], groups, roles: rolesNow(), fixed: rotSet.cam });
+  if (res.error) { logLine('orient: ' + res.error); status('Auto rotate failed: ' + res.error, 'error'); return {}; }
+  return res.rot || {};
+}
+const ROT_HOW = { detected: '', 'set by hand': 'by hand', 'same as its camera': 'as camera', unsure: 'unsure' };
+function rotChip(p, r) {
+  if (!r) return;
+  const how = ROT_HOW[r.how] !== undefined ? ROT_HOW[r.how] : r.how;
+  finalChip(p, r.how === 'unsure' ? 'warn' : 'ok', `↻ ${r.deg}°` + (how ? ` ${how}` : ''), 'rot');
+}
+// turn the clips that aren't laid out as PiP (clips: [{ id, path }]); returns the failures
+async function rotateRest(seq, clips, rot) {
+  const bad = [];
+  for (const c of clips) {
+    const r = rot[c.path];
+    if (!r) continue;
+    const sz = (await probeSize(c.path)) || [1920, 1080];
+    const [w, h] = sz, W = seq.width, H = seq.height;
+    const ratio = Math.min(W / h, H / w) / Math.min(W / w, H / h);    // lying vs upright, both fitted to the frame
+    const out = String(await evalES(`fpv_rotate(${JSON.stringify(c.id)}, ${r.deg}, ${ratio})`));
+    if (out.startsWith('ok')) rotChip(c.path, r);
+    else { finalChip(c.path, 'bad', 'rotate: ' + out, 'rot'); bad.push(`${base(c.path)} (${out})`); }
+  }
+  drawLiveNow();
+  return bad;
 }
 // still images (logos, title cards): never part of a run, and left where they are in the timeline
 const IMAGE_RE = '\\.(png|jpe?g|tiff?|psd|bmp|gif|webp|exr|dpx)$';
@@ -460,14 +589,40 @@ const ANCHORS = { tl: [0, 0], tc: [0.5, 0], tr: [1, 0], ml: [0, 0.5], c: [0.5, 0
                   bl: [0, 1], bc: [0.5, 1], br: [1, 1] };
 const ANCHOR_NAME = { tl: 'Top-left', tc: 'Top-centre', tr: 'Top-right', ml: 'Middle-left', c: 'Centre',
                       mr: 'Middle-right', bl: 'Bottom-left', bc: 'Bottom-centre', br: 'Bottom-right' };
-const pipSet = { on: { build: true, sync: true }, dvr: { at: 'br', width: null }, stick: { at: 'bl', width: null },
+// hd.mode: 'auto' leaves the HD clips as they are; 'fill' covers the frame (edges cut off: reels), 'fit' shows
+// all of it, 'width' makes it that many px wide; hd.at is where it sits
+const pipSet = { on: { build: true, sync: true }, dvr: { at: 'br', mode: 'width', width: 500 },
+                 stick: { at: 'bl', mode: 'width', width: 500 }, hd: { at: 'c', mode: 'fill', width: null },
                  audio: {} };                // audio: { DVR camera key: false } where its audio is removed
+// templates: { name: { dvr, stick, hd, seq: [w, h] } } - layouts saved under a name (e.g. "Instagram Reel")
+const templates = {};
+// the built-in "Default" layout (the panel's own settings) and which template is in use
+const DEFAULT_LAYOUT = JSON.parse(JSON.stringify({ dvr: pipSet.dvr, stick: pipSet.stick, hd: pipSet.hd }));
+const tplState = { active: 'Default', dirty: false };
+// Auto rotate: on/off, and per camera 'auto' or a fixed turn (0/90/180/270, clockwise) set by hand
+const rotSet = { on: false, cam: {} };
 try {
-  const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).pip || {};
-  ['on', 'dvr', 'stick', 'audio'].forEach((k) => Object.assign(pipSet[k], saved[k] || {}));
+  const all = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+  const saved = all.pip || {};
+  ['on', 'dvr', 'stick', 'hd', 'audio'].forEach((k) => Object.assign(pipSet[k], saved[k] || {}));
+  Object.assign(templates, all.templates || {});
+  if (all.tpl) Object.assign(tplState, all.tpl);
+  if (all.rotate) { rotSet.on = !!all.rotate.on; Object.assign(rotSet.cam, all.rotate.cam || {}); }
 } catch (e) {}
 const audioKept = (key) => pipSet.audio[key] !== false;          // kept unless you removed it
-function savePip() { try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ pip: pipSet }, null, 1)); } catch (e) {} }
+function savePip() {
+  try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ pip: pipSet, rotate: rotSet, templates, tpl: tplState }, null, 1)); } catch (e) {}
+}
+const LAYOUT_KEYS = ['dvr', 'stick', 'hd'];
+// every camera: mode 'auto' (left as it is), 'fill' (covers the frame, edges cut off: reels), 'fit' (all of it
+// shows), 'width' (that many px wide), 'custom' (scale % and position x / y in px, like Premiere's Motion);
+// `at` is the spot for fill / fit / width; crop { t, r, b, l } in % of the clip, like CSS
+// Auto: the standard layout - HD is left as it is, DVR and stickcam get the standard width at
+// bottom-right / bottom-left, with the configured crop
+const MODES = [['auto', 'Auto'], ['fill', 'Fill frame'], ['fit', 'Fit frame'], ['width', 'Width'], ['custom', 'Custom']];
+const AUTO_AT = { hd: 'c', dvr: 'br', stick: 'bl' };
+const AUTO_MODE = { hd: 'fit', dvr: 'width', stick: 'width' };
+const laidKind = (kind) => LAYOUT_KEYS.includes(kind) && (kind !== 'hd' || pipSet.hd.mode !== 'auto');
 const pipCfg = () => Object.assign({ dvr_width: 970, crop_top: 0.6, crop_right: 0, dvr_size_fallback: [1280, 960] }, cfg.pip || {});
 function srcSize(kind) {                     // pixel size of the selection's camera with that role
   const roles = rolesNow();
@@ -475,10 +630,45 @@ function srcSize(kind) {                     // pixel size of the selection's ca
   return g ? g.size : kind === 'dvr' ? pipCfg().dvr_size_fallback : [1920, 1080];
 }
 const dvrDefault = () => Math.round(pipCfg().dvr_width);   // the same on-screen width whatever the DVR's resolution
-const pipWidth = (kind) => pipSet[kind].width || dvrDefault();                   // the stickcam: as wide as the DVR
-function pipKinds() {                        // the PiP roles in the selection
+const isStd = (kind) => pipSet[kind].mode === 'auto';                       // on Auto: the standard layout
+const pipWidth = (kind) => (isStd(kind) ? null : pipSet[kind].width) || (kind === 'hd' ? null : dvrDefault());
+function cropOf(kind) {                      // { t, r, b, l } in %
+  const s = pipSet[kind];
+  if (s.crop && !isStd(kind)) return Object.assign({ t: 0, r: 0, b: 0, l: 0 }, s.crop);
+  const pc = pipCfg();
+  return kind === 'dvr' ? { t: pc.crop_top, r: pc.crop_right, b: 0, l: 0 } : { t: 0, r: 0, b: 0, l: 0 };
+}
+// Where a clip of w x h px goes in a W x H frame, turned q quarter turns clockwise. Returns the scale (1 = 100 %),
+// the centre x / y (Premiere's Position), the turned size vw x vh, the crop margins on screen [top, right,
+// bottom, left] and the visible rectangle vis [left, top, width, height]. The preview and Premiere both use it.
+function placement(kind, w, h, q, W, H, at) {
+  const s = pipSet[kind], std = isStd(kind), mode = std ? AUTO_MODE[kind] : s.mode, lying = q % 2 === 1;
+  if (std && !at) at = AUTO_AT[kind];        // (an explicit spot: a box being dragged in the preview)
+  const W0 = lying ? h : w, H0 = lying ? w : h;
+  let sc;
+  if (mode === 'custom') sc = ((s.custom && s.custom.scale) || 100) / 100;
+  else if (mode === 'fill') sc = Math.max(W / W0, H / H0);
+  else if (mode === 'width') sc = (pipWidth(kind) || W) / W0;
+  else sc = Math.min(W / W0, H / H0);                                  // fit (and auto, for the preview)
+  const sw = sc * w, sh = sc * h, vw = lying ? sh : sw, vh = lying ? sw : sh;
+  const cr = cropOf(kind);
+  const src = [cr.t / 100 * sh, cr.r / 100 * sw, cr.b / 100 * sh, cr.l / 100 * sw];   // top, right, bottom, left
+  const [mT, mR, mB, mL] = [0, 1, 2, 3].map((i) => src[(i - q + 4) % 4]);             // turned with the clip
+  let x, y;
+  if (mode === 'custom') {
+    x = s.custom && s.custom.x !== undefined ? s.custom.x : W / 2;
+    y = s.custom && s.custom.y !== undefined ? s.custom.y : H / 2;
+  } else {
+    const [fx, fy] = ANCHORS[at || s.at || 'c'];
+    x = fx === 0 ? vw / 2 - mL : fx === 1 ? W - vw / 2 + mR : W / 2 + (mR - mL) / 2;
+    y = fy === 0 ? vh / 2 - mT : fy === 1 ? H - vh / 2 + mB : H / 2 + (mB - mT) / 2;
+  }
+  const vis = [x - vw / 2 + mL, y - vh / 2 + mT, vw - mL - mR, vh - mT - mB];
+  return { sc, x, y, vw, vh, m: [mT, mR, mB, mL], vis, crop: cr };
+}
+function pipKinds() {                        // the PiP roles in the selection (HD first: it lies underneath)
   const r = Object.values(rolesNow());
-  return ['dvr', 'stick'].filter((k) => r.includes(k));
+  return ['hd', 'dvr', 'stick'].filter((k) => r.includes(k));
 }
 function drawPip() {
   const box = $('pipbox');
@@ -488,70 +678,187 @@ function drawPip() {
   const on = !tick || pipSet.on[action];
   const seq = cams.ctx && cams.ctx.seq;
   const SW = (seq && seq.width) || 1920, SH = (seq && seq.height) || 1080;
-  const PW = 300, PH = Math.round(PW * SH / SW), M = 6, k = PW / SW;
-  const dims = (kind) => { const w = pipWidth(kind), [sw, sh] = srcSize(kind); return [w, Math.round(w * sh / sw)]; };
+  // the preview fits the panel: as wide as there is room for (at most 300 px), and at most 340 px high
+  const room = Math.max(140, (box.clientWidth || document.body.clientWidth || 320) - 24);
+  const PW = Math.round(Math.min(300, room, 340 * SW / SH)), PH = Math.round(PW * SH / SW), k = PW / SW;
+  const dis = prog.running ? ' disabled' : '';
+  const r1 = (v) => Math.round(v * 10) / 10;
+  // one property line like Premiere's Effect Controls: name on the left, blue values on the right
+  const prop = (name, fields, unit) => `<div class="fxr"><span class="fxn">${name}</span>` +
+    fields.map(([f, v, title, ph]) => `<input class="fxv" data-f="${f}" value="${v === '' ? '' : r1(v)}" title="${title}"` +
+      `${ph ? ` placeholder="${ph}"` : ''}${dis}>`).join('') + (unit ? `<span class="fxu">${unit}</span>` : '') + '</div>';
   const rows = kinds.map((kind) => {
-    const [w, h] = dims(kind);
-    return `<div class="crow"><span class="who"><span class="sw ${kind}"></span>${ROLE_NAME[kind]}</span>` +
-      `<input data-kind="${kind}" value="${w}"${prog.running ? ' disabled' : ''}><span class="dim">× ${h} px</span>` +
-      `<span class="hint">${kind === 'dvr' ? `default ${dvrDefault()} px` : 'default: as wide as the DVR'}</span></div>`;
+    const s = pipSet[kind], [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, 0, SW, SH);
+    const mode = s.mode, cr = p.crop;
+    const head = `<span class="who"><span class="sw ${kind}"></span>${ROLE_NAME[kind]}</span>` +
+      `<select class="rot mode" data-kind="${kind}"${dis}>` + MODES.map(([v, t]) =>
+        `<option value="${v}"${v === mode ? ' selected' : ''}>${t}</option>`).join('') + '</select>' +
+      (mode === 'width' ? `<input class="w" data-kind="${kind}" value="${Math.round(p.vw)}"${dis}><span class="dim">px wide</span>` : '') +
+      (mode === 'auto' ? `<span class="dim">${kind === 'hd' ? 'unchanged' : 'standard width'}</span>` : '');
+    if (mode === 'auto' && kind === 'hd') return `<div class="crow lay" data-kind="hd"><div class="line">${head}</div></div>`;
+    const rot = s.custom && s.custom.rotation !== undefined && s.custom.rotation !== null ? s.custom.rotation : '';
+    const fx = `<div class="fx${mode === 'custom' ? '' : ' calc'}">` +   // (DVR / stickcam on Auto: their standard values)
+      `<div class="fxh">Motion${mode === 'custom' ? '' : '<span class="fxhint">calculated · edit a value for Custom</span>'}</div>` +
+      prop('Position', [['X', p.x, 'Position X (centre of the clip) in px'], ['Y', p.y, 'Position Y (centre of the clip) in px']]) +
+      prop('Scale', [['Scale', p.sc * 100, 'Scale in %']], '%') +
+      prop('Rotation', [['Rot', rot, 'Rotation in degrees; empty: Auto rotate / the camera’s turn', 'auto']], '°') +
+      `<div class="fxh">Crop</div>` +
+      prop('Left', [['L', cr.l, 'Crop left in %']], '%') + prop('Top', [['T', cr.t, 'Crop top in %']], '%') +
+      prop('Right', [['R', cr.r, 'Crop right in %']], '%') + prop('Bottom', [['B', cr.b, 'Crop bottom in %']], '%') + '</div>';
+    return `<div class="crow lay" data-kind="${kind}"><div class="line">${head}</div>${fx}</div>`;
   });
-  const spot = (kind, at) => {               // a box's place in the preview at an anchor
-    const [w, h] = dims(kind).map((v) => v * k), [fx, fy] = ANCHORS[at];
-    return [M + fx * (PW - 2 * M - w), M + fy * (PH - 2 * M - h), w, h];
+  // templates: "Default" is always there; the menu shows the one in use ("(changed)" once you edit it)
+  const names = Object.keys(templates).filter((n) => n !== 'Default').sort((a, b) => a.localeCompare(b));
+  const cur = tplState.active, curOk = cur === 'Default' || templates[cur];
+  const opt = (n, label) => `<option value="${esc(n)}"${curOk && n === cur ? ' selected' : ''}>${esc(label)}${
+    curOk && n === cur && tplState.dirty ? ' (changed)' : ''}</option>`;
+  const tplRow = `<div class="crow tpl"><span class="who">Template</span>` +
+    `<select class="rot" id="tplpick"${dis}>` + (curOk ? '' : '<option value="" selected disabled>Unsaved layout</option>') +
+    opt('Default', 'Default') +
+    names.map((n) => opt(n, n + (templates[n].seq ? ` (${templates[n].seq[0]}×${templates[n].seq[1]})` : ''))).join('') +
+    `</select><input id="tplname" class="tplname" placeholder="name, e.g. Reel" value="${curOk && cur !== 'Default' ? esc(cur) : ''}"${dis}>` +
+    `<button class="tplbtn" id="tplsave"${dis}>Save</button><button class="tplbtn" id="tpldel"${dis}>Delete</button></div>`;
+  const rect = (kind, at) => {                // the visible part of a box in the preview
+    const [sw0, sh0] = srcSize(kind), v = placement(kind, sw0, sh0, 0, SW, SH, at).vis;
+    return v.map((n) => n * k);
   };
   const boxes = kinds.map((kind) => {
-    const [l, t, w, h] = spot(kind, pipSet[kind].at);
-    return `<div class="pip ${kind}" data-kind="${kind}" style="left:${l}px;top:${t}px;width:${w}px;height:${h}px">` +
-      `${kind === 'dvr' ? 'DVR' : 'Stick'}</div>`;
+    const [l, t, w, h] = rect(kind), auto = !laidKind(kind);
+    return `<div class="pip ${kind}${auto ? ' auto' : ''}${pipSet[kind].mode === 'custom' ? ' free' : ''}" data-kind="${kind}" ` +
+      `style="left:${l}px;top:${t}px;width:${w}px;height:${h}px">${{ dvr: 'DVR', stick: 'Stick', hd: 'HD' }[kind]}</div>`;
   });
+  // a template keeps px, so in a sequence of another size its clips can land outside the picture
+  const warns = [], made = curOk && templates[cur] && templates[cur].seq;
+  if (seq && made && (made[0] !== SW || made[1] !== SH)) {
+    warns.push(`Template “${cur}” was made for ${made[0]}×${made[1]}, but this sequence is ${SW}×${SH}. ` +
+      'Positions and sizes may be off: open a matching sequence or load another template.');
+  }
+  // less than 5 % of it in the picture (with the turn typed in or set for its camera, where there is one)
+  const gone = kinds.filter((kind) => {
+    if (!seq || !laidKind(kind)) return false;
+    const s = pipSet[kind], roles = rolesNow(), g = cams.groups.find((x) => roles[x.key] === kind);
+    const own = s.mode === 'custom' && s.custom && typeof s.custom.rotation === 'number' ? s.custom.rotation : null;
+    const deg = own !== null ? own : (rotSet.on && g && Number(rotSet.cam[g.key])) || 0;
+    const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, ((Math.round(deg / 90) % 4) + 4) % 4, SW, SH);
+    const [l, t, w, h] = p.vis;
+    const inW = Math.min(SW, l + w) - Math.max(0, l), inH = Math.min(SH, t + h) - Math.max(0, t);
+    return w <= 0 || h <= 0 || inW <= 0 || inH <= 0 || inW * inH < 0.05 * w * h;
+  });
+  if (gone.length) warns.push(`${gone.map((kind) => ROLE_NAME[kind]).join(', ')}: outside the picture or cropped away.`);
+  const warnBox = warns.length ? `<div class="pipwarn">${warns.map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : '';
   box.className = 'pipbox' + (tick ? (on ? '' : ' off') : ' plain');
-  box.innerHTML = (tick ? `<label><input type="checkbox" id="pipon"${on ? ' checked' : ''}${prog.running ? ' disabled' : ''}>PiP Layout</label>`
+  box.innerHTML = (tick ? `<label><input type="checkbox" id="pipon"${on ? ' checked' : ''}${dis}>PiP Layout</label>`
                         : '<div class="lbl">PiP Layout</div>') +
-    `<div class="body"><div class="pipgrid"><div class="piprows">${rows.join('')}` +
-    `<div class="pipnote" id="pipnote">Drag a box to move it: it snaps to the corners, edges and centre.</div></div>` +
+    `<div class="body">${tplRow}${warnBox}<div class="pipgrid"><div class="piprows">${rows.join('')}` +
+    `<div class="pipnote" id="pipnote">Drag a box to move it: it snaps to the corners, edges and centre (Custom: anywhere).</div></div>` +
     `<div class="preview" id="pipprev" style="width:${PW}px;height:${PH}px">${boxes.join('')}` +
     `<span class="tag">${SW}×${SH} sequence</span></div></div>` +
     `<div class="pipnote">Only the cameras in the selection are listed. Settings are remembered.</div></div>`;
   if (tick) $('pipon').addEventListener('change', (e) => { pipSet.on[action] = e.target.checked; savePip(); drawPip(); });
-  box.querySelectorAll('.crow input').forEach((inp) => inp.addEventListener('change', () => {
-    const v = Math.round(Number(inp.value));
-    const kind = inp.dataset.kind;
-    if (v > 0) pipSet[kind].width = v === dvrDefault() ? null : v;     // the default stays "default" (follows the DVR)
-    savePip();
-    drawPip();
+  const commit = (edited = true) => { if (edited) tplState.dirty = true; savePip(); drawPip(); readyCheck(); };
+  const toCustom = (kind) => {                // Custom starts where the clip is now
+    const s = pipSet[kind];
+    if (s.mode === 'custom') return;
+    const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, 0, SW, SH);
+    s.custom = Object.assign({}, s.custom, { scale: r1(p.sc * 100), x: Math.round(p.x), y: Math.round(p.y) });
+    s.mode = 'custom';
+  };
+  box.querySelectorAll('select.mode').forEach((sel) => sel.addEventListener('change', () => {
+    const kind = sel.dataset.kind;
+    if (sel.value === 'custom') toCustom(kind); else pipSet[kind].mode = sel.value;
+    commit();
   }));
-  // drag a box: it follows the mouse, the nearest of the 9 spots lights up, and it lands there on release
+  box.querySelectorAll('input.w').forEach((inp) => inp.addEventListener('change', () => {
+    const v = Math.round(Number(inp.value)), kind = inp.dataset.kind;
+    if (v > 0) pipSet[kind].width = kind !== 'hd' && v === dvrDefault() ? null : v;   // the default stays "default"
+    commit();
+  }));
+  box.querySelectorAll('.crow.lay input[data-f]').forEach((inp) => inp.addEventListener('change', () => {
+    const kind = inp.closest('.crow.lay').dataset.kind, s = pipSet[kind], f = inp.dataset.f;
+    const raw = String(inp.value).trim().replace(',', '.'), v = Number(raw);
+    if (f === 'Rot') {                        // empty: Auto rotate / the camera's turn decides
+      toCustom(kind);
+      if (raw === '' || raw.toLowerCase() === 'auto') delete s.custom.rotation;
+      else if (isFinite(v)) s.custom.rotation = v;
+      return commit();
+    }
+    if (raw === '' || !isFinite(v)) return drawPip();
+    if (f === 'Scale' || f === 'X' || f === 'Y') {
+      toCustom(kind);
+      if (f === 'Scale' && v > 0) s.custom.scale = v;
+      if (f === 'X') s.custom.x = v;
+      if (f === 'Y') s.custom.y = v;
+    } else {
+      const c = cropOf(kind);
+      c[{ T: 't', R: 'r', B: 'b', L: 'l' }[f]] = Math.max(0, Math.min(100, v));
+      s.crop = c;
+    }
+    commit();
+  }));
+  const layoutCopy = (src) => JSON.parse(JSON.stringify(Object.fromEntries(LAYOUT_KEYS.map((k_) => [k_, src[k_]]))));
+  $('tplpick').addEventListener('change', (e) => {
+    const name = e.target.value, t = name === 'Default' ? DEFAULT_LAYOUT : templates[name];
+    if (!t) return;
+    LAYOUT_KEYS.forEach((k_) => { if (t[k_]) pipSet[k_] = Object.assign({ at: 'c', mode: 'width', width: null }, JSON.parse(JSON.stringify(t[k_]))); });
+    Object.assign(tplState, { active: name, dirty: false });
+    commit(false);
+    $('pipnote').textContent = `Template “${name}” loaded.`;
+  });
+  $('tplsave').addEventListener('click', () => {
+    const name = $('tplname').value.trim();
+    if (!name) { $('pipnote').textContent = 'Type a name for the template first.'; return; }
+    if (name.toLowerCase() === 'default') { $('pipnote').textContent = '“Default” is built in: pick another name.'; return; }
+    templates[name] = Object.assign({ seq: [SW, SH] }, layoutCopy(pipSet));
+    Object.assign(tplState, { active: name, dirty: false });
+    commit(false);
+    $('pipnote').textContent = `Saved as “${name}”.`;
+  });
+  $('tpldel').addEventListener('click', () => {
+    const name = $('tplname').value.trim() || $('tplpick').value;
+    if (name === 'Default') { $('pipnote').textContent = '“Default” is built in and can’t be deleted.'; return; }
+    if (!templates[name]) { $('pipnote').textContent = 'Pick or type the name of a saved template to delete it.'; return; }
+    delete templates[name];
+    if (tplState.active === name) tplState.active = '';
+    commit(false);
+    $('pipnote').textContent = `Template “${name}” deleted.`;
+  });
+  // drag a box: it follows the mouse; anchored modes snap to the nearest of the 9 spots on release,
+  // Custom lands where it's dropped (its X / Y follow)
   const prev = $('pipprev');
   prev.querySelectorAll('.pip').forEach((el) => el.addEventListener('mousedown', (e) => {
-    if (prog.running) return;
+    if (prog.running || el.classList.contains('auto')) return;
     e.preventDefault();
-    const kind = el.dataset.kind;
+    const kind = el.dataset.kind, free = pipSet[kind].mode === 'custom';
     const x0 = e.clientX, y0 = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop;
     el.classList.add('dragging');
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
-    prev.appendChild(ghost);
-    const dots = Object.keys(ANCHORS).map((at) => {
+    if (!free) prev.appendChild(ghost);
+    const dots = free ? [] : Object.keys(ANCHORS).map((at) => {
       const d = document.createElement('div');
       const [fx, fy] = ANCHORS[at];
       d.className = 'snap';
-      d.style.left = `${M + fx * (PW - 2 * M)}px`;
-      d.style.top = `${M + fy * (PH - 2 * M)}px`;
+      d.style.left = `${fx * PW}px`;
+      d.style.top = `${fy * PH}px`;
       prev.appendChild(d);
       return [at, d];
     });
-    let best = pipSet[kind].at;
+    let best = pipSet[kind].at, l = l0, t = t0;
     const move = (ev) => {
-      const l = Math.max(0, Math.min(PW - el.offsetWidth, l0 + ev.clientX - x0));
-      const t = Math.max(0, Math.min(PH - el.offsetHeight, t0 + ev.clientY - y0));
+      l = l0 + ev.clientX - x0;
+      t = t0 + ev.clientY - y0;
       el.style.left = `${l}px`;
       el.style.top = `${t}px`;
+      if (free) {
+        const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, 0, SW, SH);
+        $('pipnote').textContent = `X ${Math.round(p.x + (l - l0) / k)} · Y ${Math.round(p.y + (t - t0) / k)}`;
+        return;
+      }
       best = Object.keys(ANCHORS).reduce((b, at) => {
-        const [al, aT] = spot(kind, at), [bl_, bt] = spot(kind, b);
+        const [al, aT] = rect(kind, at), [bl_, bt] = rect(kind, b);
         return Math.hypot(al - l, aT - t) < Math.hypot(bl_ - l, bt - t) ? at : b;
       }, best);
-      const [gl, gt, gw, gh] = spot(kind, best);
+      const [gl, gt, gw, gh] = rect(kind, best);
       Object.assign(ghost.style, { left: `${gl}px`, top: `${gt}px`, width: `${gw}px`, height: `${gh}px` });
       dots.forEach(([at, d]) => d.classList.toggle('on', at === best));
       $('pipnote').textContent = ANCHOR_NAME[best];
@@ -559,7 +866,15 @@ function drawPip() {
     const up = () => {
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
-      pipSet[kind].at = best;
+      if (free) {
+        const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, 0, SW, SH);
+        pipSet[kind].custom = Object.assign({}, pipSet[kind].custom,
+          { x: Math.round(p.x + (l - l0) / k), y: Math.round(p.y + (t - t0) / k) });
+      } else {
+        if (isStd(kind)) Object.assign(pipSet[kind], { mode: AUTO_MODE[kind], width: null, crop: null });
+        pipSet[kind].at = best;
+      }
+      tplState.dirty = true;
       savePip();
       drawPip();
     };
@@ -568,6 +883,8 @@ function drawPip() {
     move(e);
   }));
 }
+let pipResize = null;                        // redraw the preview when the panel changes size
+window.addEventListener('resize', () => { clearTimeout(pipResize); pipResize = setTimeout(() => { if (!prog.running) drawPip(); }, 150); });
 
 function selectAction(a) {
   if (prog.running) return;
@@ -615,13 +932,33 @@ async function runSync(roles, ctx) {
     else { r.status = 'error'; r.why = out; }
   }
   render(rows);
+  // Auto rotate: the selected clips and the HD clips they overlap (the clips the run looked at)
+  const vid0 = seq.clips.filter((c) => c.kind === 'video' && c.path && !isImage(c.path));
+  const sel0 = vid0.filter((c) => c.selected);
+  const scope = new Set(vid0.filter((c) => sel0.some((s) => Math.min(s.end, c.end) > Math.max(s.start, c.start))).map((c) => c.id));
+  const rot = await orientFor(vid0.filter((c) => scope.has(c.id)).map((c) => c.path));
+  const laid = new Set();
   if (pipSet.on.sync) {                       // then the PiP layout on what was synced
     stage(0.95, 1);
     const ids = new Set(rows.filter((r) => r.status === 'moved' || r.status === 'in sync').flatMap((r) => r.movers || [r.id]));
     const role = roleOfPath();
     const now = await readSequence(true);
-    const clips = now.clips.filter((c) => c.kind === 'video' && ids.has(c.id) && (role[c.path] === 'dvr' || role[c.path] === 'stick'));
-    await corner(now, clips.map((c) => [c, role[c.path]]));
+    const clips = now.clips.filter((c) => c.kind === 'video' && (ids.has(c.id) || scope.has(c.id)) && laidKind(role[c.path]));
+    clips.forEach((c) => laid.add(c.id));
+    await corner(now, clips.map((c) => [c, role[c.path]]), rot);
+  }
+  if (rotSet.on) {
+    const now = await readSequence(true);
+    await rotateRest(now, now.clips.filter((c) => c.kind === 'video' && scope.has(c.id) && !laid.has(c.id)), rot);
+  }
+  {                                           // the audio you turned off, in the stretch the run looked at
+    const now = await readSequence(true);
+    const inScope = now.clips.filter((c) => c.kind === 'video' && scope.has(c.id));
+    if (inScope.length) {
+      const muted = new Set(mutedPaths());
+      await dropAudio(inScope.map((c) => c.path).filter((p_) => muted.has(p_)),
+        Math.min(...inScope.map((c) => c.start)) * now.tpf, (Math.max(...inScope.map((c) => c.end)) + 1) * now.tpf);
+    }
   }
   const n = (s) => rows.filter((r) => r.status === s).length;
   if (!rows.length) status('Nothing to sync: select DVR or stickcam clips placed over their HD footage.', 'blocked');
@@ -631,24 +968,42 @@ async function runSync(roles, ctx) {
 
 // PiP Layout: each DVR / stickcam clip resized to its width in px and moved to its spot (flush with the
 // frame's edges, or centred). clips: [[{ id, path }, 'dvr' | 'stick']] in sequence seq. Returns the failures.
-async function corner(seq, clips) {
-  const pc = pipCfg();
+async function corner(seq, clips, rot = {}) {
   const sizes = {};
   const size = async (p) => { if (!(p in sizes)) sizes[p] = (await probeSize(p)) || srcSize(roleOfPath()[p] || 'dvr'); return sizes[p]; };
   const bad = [];
+  // clips with a crop need the Crop effect: the Crop Helper adds it (when it's open), then it's set below
+  const cropped = (kind) => { const c = cropOf(kind); return c.t > 0 || c.r > 0 || c.b > 0 || c.l > 0; };
+  const needCrop = clips.filter(([, kind]) => cropped(kind));
+  if (needCrop.length && helperAlive()) {
+    bar(undefined, `Adding the Crop effect to ${needCrop.length} clip${needCrop.length === 1 ? '' : 's'}`);
+    const r = await helperAddCrop(needCrop.map(([c]) => ({ path: c.path, track: c.track, start: c.start * seq.tpf,
+      tol: seq.tpf / 2 })), 60000);
+    logLine('crop helper: ' + (r ? JSON.stringify(r) : 'no answer'));
+  }
   for (const [k, [c, kind]] of clips.entries()) {
     bar(k / clips.length, `PiP layout: <b>${esc(base(c.path))}</b>`);
     const [w, h] = await size(c.path);
-    const width = pipWidth(kind), sc = width / w;
-    const sw = sc * w, sh = sc * h;
-    const crop = kind === 'dvr' ? pc.crop_top / 100 * sh : 0;         // the DVR's top crop hides this much
-    const at = pipSet[kind].at, [fx, fy] = ANCHORS[at];
-    const x = fx === 0 ? sw / 2 : fx === 1 ? seq.width - sw / 2 : seq.width / 2;
-    const y = fy === 0 ? sh / 2 - crop : fy === 1 ? seq.height - sh / 2 : (seq.height - crop) / 2;
-    const out = String(await evalES(`fpv_place(${JSON.stringify(c.id)}, ${sc * 100}, ${x / seq.width}, ${y / seq.height}, ` +
-      `${kind === 'dvr' ? pc.crop_top : 0}, ${kind === 'dvr' ? pc.crop_right : 0})`));
+    const s = pipSet[kind];
+    // Custom with a Rotation typed in: that angle; otherwise Auto rotate / the camera's turn
+    const own = s.mode === 'custom' && s.custom && typeof s.custom.rotation === 'number' ? s.custom.rotation : null;
+    const r = own === null ? rot[c.path] : null;
+    const deg = own !== null ? own : r ? r.deg : null;
+    const q = deg === null ? 0 : ((Math.round(deg / 90) % 4) + 4) % 4;
+    const p = placement(kind, w, h, q, seq.width, seq.height), cr = p.crop;
+    const out = String(await evalES(`fpv_place(${JSON.stringify(c.id)}, ${p.sc * 100}, ${p.x / seq.width}, ${p.y / seq.height}, ` +
+      `${cr.t}, ${cr.r}, ${deg === null ? 'null' : deg}, ${cr.b}, ${cr.l})`));
     const ok = out.startsWith('ok');
-    finalChip(c.path, ok ? 'ok' : 'bad', ok ? `${ANCHOR_NAME[at]} · ${Math.round(width)} px` : out, 'pip');
+    if (ok) rotChip(c.path, r);
+    const placedNoCrop = out.startsWith('placed; crop');               // in place, only the crop is missing
+    if (placedNoCrop) logLine('crop: ' + base(c.path) + ': ' + out);
+    const mode = pipSet[kind].mode;
+    const where = mode === 'custom' ? `X ${Math.round(p.x)} Y ${Math.round(p.y)}`
+      : ANCHOR_NAME[isStd(kind) ? AUTO_AT[kind] : pipSet[kind].at];
+    const eff = isStd(kind) ? AUTO_MODE[kind] : mode;
+    const how = mode === 'custom' ? `${Math.round(p.sc * 1000) / 10} %` : eff === 'width' ? `${Math.round(p.vw)} px` : eff;
+    finalChip(c.path, ok ? 'ok' : placedNoCrop ? 'warn' : 'bad',
+      ok ? `${where} · ${how}` : placedNoCrop ? `${where} · no crop: ` + (helperAlive() ? 'see log' : 'open FPV Sync Crop Helper') : out, 'pip');
     if (!ok) bad.push(`${base(c.path)} (${out})`);
   }
   drawLiveNow();
@@ -661,11 +1016,17 @@ async function runPlace(roles, ctx) {
   const seq = await readSequence(true);                    // where the clips are now
   const role = roleOfPath();
   const sel = seq.clips.filter((c) => c.kind === 'video' && c.path && c.selected);
-  const clips = sel.filter((c) => role[c.path] === 'dvr').map((c) => [c, 'dvr'])
-    .concat(sel.filter((c) => role[c.path] === 'stick').map((c) => [c, 'stick']));
-  if (!clips.length) return status('No DVR or stickcam clip in the selection.', 'blocked');
-  setFiles(clips.map(([c, k]) => ({ p: c.path, r: k })));
-  const bad = await corner(seq, clips);
+  const clips = ['hd', 'dvr', 'stick'].filter(laidKind)
+    .flatMap((kind) => sel.filter((c) => role[c.path] === kind).map((c) => [c, kind]));
+  if (!clips.length && !rotSet.on && !sel.some((c) => mutedPaths().includes(c.path)))
+    return status('Nothing to lay out in the selection: the cameras are on Auto.', 'blocked');
+  const rest = sel.filter((c) => !isImage(c.path) && !laidKind(role[c.path]));
+  setFiles(clips.map(([c, k]) => ({ p: c.path, r: k })).concat(rotSet.on ? rest.map((c) => ({ p: c.path, r: role[c.path] || 'hd' })) : []));
+  const rot = await orientFor(sel.filter((c) => !isImage(c.path)).map((c) => c.path));
+  const bad = (await corner(seq, clips, rot)).concat(rotSet.on ? await rotateRest(seq, rest, rot) : []);
+  const muted = new Set(mutedPaths()), mutedSel = sel.filter((c) => muted.has(c.path));
+  if (mutedSel.length) await dropAudio(mutedSel.map((c) => c.path),
+    Math.min(...mutedSel.map((c) => c.start)) * seq.tpf, (Math.max(...mutedSel.map((c) => c.end)) + 1) * seq.tpf);
   status(`${clips.length - bad.length} laid out` + (bad.length ? `; not done: ${bad.join(', ')}.` : '.'),
     bad.length ? 'error' : 'moved');
 }
@@ -748,19 +1109,31 @@ async function runBuild(roles, ctx) {
     if (!p.after_previous && syncedPaths.has(p.path)) { live.synced++; drawLive(); }
   }
   const from = base0 * tpf, to = (base0 + span + 1) * tpf;
-  bar(1, 'Removing the DVR sound');
+  bar(1, 'Removing the sound you turned off');
   const dvrFiles = new Set(live.files.filter((f) => f.r === 'dvr').map((f) => f.p));
-  const keep = new Set(micPaths());
-  const dvrNames = [...new Set([...dvrFiles].filter((p_) => !keep.has(p_)).map(base))];
-  if (dvrNames.length) await evalES(`fpv_dropAudio(${JSON.stringify('^(' + dvrNames.map(reEsc).join('|') + ')$')}, ${from}, ${to})`);
+  const muted = new Set(mutedPaths());
+  await dropAudio([...dvrFiles].filter((p_) => muted.has(p_)).concat(paths.filter((p_) => muted.has(p_))), from, to);
   stage(0.95, 1);
   // PiP layout (when ticked) on the clips just placed: every DVR, and the stickcam clips that were lined up
+  const placedAll = rotSet.on || pipSet.on.build
+    ? (await readSequence(true)).clips.filter((c) => c.kind === 'video' && c.path && !isImage(c.path) &&
+        c.start >= base0 && c.start < base0 + span + 1) : [];
+  const rot = await orientFor(placedAll.map((c) => c.path));
+  const laid = new Set();
   if (pipSet.on.build) {
     const stickFiles = new Set(res.report.filter((r) => r.stick && r.how !== 'no match').map((r) => r.stick_path));
     const now = await readSequence(true);
     const placed = now.clips.filter((c) => c.kind === 'video' && c.path && c.start >= base0 && c.start < base0 + span + 1);
-    await corner(now, placed.filter((c) => dvrFiles.has(c.path)).map((c) => [c, 'dvr'])
-      .concat(placed.filter((c) => stickFiles.has(c.path)).map((c) => [c, 'stick'])));
+    const role = roleOfPath();
+    const pip = (laidKind('hd') ? placed.filter((c) => role[c.path] === 'hd' && !dvrFiles.has(c.path)).map((c) => [c, 'hd']) : [])
+      .concat(laidKind('dvr') ? placed.filter((c) => dvrFiles.has(c.path)).map((c) => [c, 'dvr']) : [])
+      .concat(laidKind('stick') ? placed.filter((c) => stickFiles.has(c.path)).map((c) => [c, 'stick']) : []);
+    pip.forEach(([c]) => laid.add(c.id));
+    await corner(now, pip, rot);
+  }
+  if (rotSet.on) {
+    const now = await readSequence(true);
+    await rotateRest(now, placedAll.filter((c) => !laid.has(c.id)), rot);
   }
   const rows = res.report.map((r) => {
     if (r.stick) {

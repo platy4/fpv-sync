@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.ccx
+# written by the panel while it runs: contains file paths and camera serial numbers
+fpvsync/cache/
+fpvsync/detect_cache.json
+fpvsync/camera_roles.json
+fpvsync/panel_settings.json
+fpvsync/panel_log.txt
+fpvsync/timing_log.jsonl
+fpvsync/machine.json
+fpvsync/disk_speed.json

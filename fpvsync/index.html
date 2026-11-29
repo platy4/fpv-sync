@@ -80,6 +80,7 @@
   .empty.info svg { color:#6aa9ff; } .empty.info b { color:#cfe0f5; } .empty.info span { color:#7f93aa; }
   #camwhy:empty { display:none; }
   /* PiP Layout: tickbox (Match & Sync, Sync) or settings (PiP Layout), rows + draggable preview */
+  select.rot { height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a; color:#e6e6e6; font-size:11px; }
   .pipbox { margin:10px 0 8px; border:1px solid var(--line); border-radius:4px; background:#191919; }
   .pipbox > label { display:flex; align-items:center; gap:8px; padding:8px 10px; color:var(--bright); font-size:11.5px; cursor:pointer; }
   .pipbox > label input { width:14px; height:14px; accent-color:#2680eb; margin:0; }
@@ -97,11 +98,37 @@
   .crow .hint { color:var(--muted); font-size:10.5px; margin-left:auto; text-align:right; }
   .pipnote { color:var(--muted); font-size:10.5px; margin-top:6px; }
   .preview { position:relative; flex:0 0 auto; border:1px solid #3c3c3c; border-radius:3px; background:linear-gradient(135deg,#2b3440,#1d2229);
-             user-select:none; touch-action:none; }
+             user-select:none; touch-action:none; overflow:hidden; }
   .preview .tag { position:absolute; top:3px; left:50%; transform:translateX(-50%); font-size:9px; color:#7f93aa; white-space:nowrap; }
   .preview .pip { position:absolute; border:1.5px solid; border-radius:2px; font-size:9px; display:flex; align-items:center;
                   justify-content:center; cursor:grab; z-index:2; }
   .preview .pip.dvr { border-color:#d9a640; background:rgba(217,166,64,.18); color:#f0d48a; }
+  .preview .pip.hd { border-color:#2680eb; background:rgba(38,128,235,.14); color:#9cc4f5; z-index:1; }
+  .preview .pip.hd.auto { border-style:dashed; cursor:default; opacity:.6; }
+  .crow.tpl { margin-bottom:8px; flex-wrap:wrap; }
+  .pipwarn { margin:0 0 8px; padding:7px 9px; border:1px solid #8a6d2b; border-radius:4px; background:#2a2312; color:#f0d48a; font-size:11px; line-height:1.4; }
+  .crow.lay { flex-direction:column; align-items:stretch; gap:5px; }
+  .crow.lay .line, .crow.lay .croprow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .crow .num { display:inline-flex; align-items:center; gap:3px; color:var(--muted); font-size:10.5px; }
+  .crow .num input { width:44px; padding:0 4px; }
+  .crow .lbl2 { flex:0 0 74px; color:var(--muted); font-size:10.5px; }
+  .preview .pip.free { cursor:move; }
+  /* Motion / Crop like Premiere's Effect Controls: names left, blue values right */
+  .fx { margin:2px 0 0 0; padding:4px 0 2px 12px; border-left:2px solid #333; }
+  .fx .fxh { color:#cfcfcf; font-size:11px; font-weight:600; margin:4px 0 2px; display:flex; align-items:baseline; gap:8px; }
+  .fx .fxhint { color:var(--muted); font-weight:400; font-size:10px; }
+  .fx .fxr { display:flex; align-items:center; gap:6px; height:22px; }
+  .fx .fxn { flex:0 0 74px; color:#bdbdbd; font-size:11px; padding-left:10px; }
+  .crow .fx input.fxv { width:62px; height:20px; border:1px solid transparent; background:transparent; color:#5ba3ff;
+                        font-size:11px; padding:0 3px; text-align:left; border-radius:2px; }
+  .crow .fx input.fxv:hover { border-color:#3c3c3c; }
+  .crow .fx input.fxv:focus { border-color:#2680eb; background:#1e1e1e; color:#e6e6e6; outline:none; }
+  .crow .fx input.fxv::placeholder { color:#5ba3ff; opacity:.55; }
+  .fx .fxu { color:var(--muted); font-size:10.5px; margin-left:-2px; }
+  .fx.calc input.fxv { color:#7f9bbf; }
+  .crow .tplname { width:110px; }
+  .tplbtn { width:auto; flex:0 0 auto; display:inline-block; margin:0; height:22px; padding:0 8px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a; color:#e6e6e6; font-size:11px; cursor:pointer; }
+  .tplbtn:hover { background:#333; }
   .preview .pip.stick { border-color:#9b6ad6; background:rgba(155,106,214,.18); color:#d6c0f5; }
   .preview .pip.dragging { cursor:grabbing; box-shadow:0 4px 14px rgba(0,0,0,.6); opacity:.92; z-index:4; }
   .preview .ghost { position:absolute; border:1.5px dashed #b48ae6; border-radius:2px; z-index:1; pointer-events:none; }
@@ -173,6 +200,7 @@
     <div id="camlist"></div>
     <div class="camnote">Each camera keeps the role you give it (per resolution): next time it is filled in.
       Unknown source = no camera name found.</div>
+    <div id="rotbox"></div>
     <div id="pipbox"></div>
     <div class="camrow"><button id="camgo" class="primary">Start matching</button></div>
     <div id="camwhy"></div>

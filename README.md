@@ -44,7 +44,7 @@ The panel finds the moment you arm by reading Betaflight's **ARMED** message in 
 
 ## What you need
 
-- **Windows 10 or 11** with **Premiere Pro 2022 or newer**
+- **Windows 10 or 11** with **Premiere Pro 2022 or newer**, or **macOS** (tried on Apple Silicon with Premiere Pro 2027)
 - **Python 3.10+**: <https://www.python.org/downloads/> (tick **"Add python.exe to PATH"** in the installer)
 - **ffmpeg**: easiest is to open a terminal and run `winget install Gyan.FFmpeg`
 - Optional: an NVIDIA graphics card makes reading 4K footage faster. Without one it still works.
@@ -64,17 +64,26 @@ Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggl
    Read what it prints: anything marked **[!!]** tells you what's missing.
 4. Restart Premiere Pro. In the **menu bar at the top of Premiere**, open **Window → Extensions → FPV Sync**. You can dock the panel next to your other panels like any Premiere panel.
 
+**macOS:** install [Python](https://www.python.org/downloads/) and ffmpeg (`brew install ffmpeg`), then open Terminal in the unzipped folder and run `bash install.command`. It asks before turning on the "allow unsigned panels" setting.
+
 **Updating:** download the newest release ZIP and run `install.bat` again. The analysis cache and your settings are kept, so footage it has already read stays fast.
 **Removing:** run `uninstall.bat`.
+
+## Extras
+
+- **Auto rotate** (off by default) turns clips upright by 0/90/180/270°, judging by sky and ground. It can be wrong, above all on stickcams: pick a fixed turn next to the camera instead.
+- **Audio kept / removed** for every camera. It only affects the timeline: the sound is still used for matching and syncing.
+- **PiP Layout** for HD, DVR and stickcam: Auto, Fill, Fit, Width or Custom (position, scale, rotation), crop on four sides, and templates. The built-in **Default** template is HD on Fill, DVR and stickcam 500 px wide in the bottom corners. HD on Auto is left as it is.
+- **Crop Helper** (`fpvsync/uxp-crop-helper`): a small UXP panel that adds the Crop effect and selects clips, which the panel couldn't do itself in Premiere Pro 2027 on macOS. `install.command` installs it; keep it open next to FPV Sync. They talk over `127.0.0.1:47653`.
 
 ## Use
 
 Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
 
 1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, and its instructions show underneath.
-2. **Select the clips** in the timeline (Ctrl+A for everything).
+2. **Select the clips** in the timeline (Ctrl+A for everything, ⌘A on a Mac).
 3. **Say what each camera is.** The panel lists the cameras in your selection, read from the files themselves (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), and you set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it.
-   DVR cameras also get an **Audio kept / Audio removed** button. Keep it if your goggles record sound through a mic: that sound then also helps match the flights. Set it to removed if your goggles record silence: the DVR sound is taken out of the timeline and never listened to.
+   Cameras with a role also get an **Audio kept / Audio removed** button: removed takes their sound out of the timeline. The goggles' sound still helps match the flights.
 4. Click **Start**.
 
 <p align="center"><img src="panel-cameras.png" width="480" alt="The cameras in the selection with their roles, and the PiP Layout settings with a box being dragged to a new spot"></p>
@@ -127,4 +136,4 @@ The stickcam is lined up by sound, so it helps if both cameras hear the same thi
 - **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check** mark; sync them by hand or with **Sync**.
 - **Something else:** `%APPDATA%\Adobe\CEP\extensions\fpvsync\panel_log.txt` shows what the panel asked Premiere to do, and `timing_log.jsonl` next to it shows what each run did.
 
-Windows only (it hasn't been tried on macOS).
+macOS support is new and has only been tried on one Mac. The Crop Helper, auto rotate and the extended layouts haven't been tried on Windows.

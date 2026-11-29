@@ -115,18 +115,29 @@ function fpv_addCrop(seq, it) {
             var clips = vt[t].clips;
             for (var c = 0; c < clips.numItems; c++) {
                 if (clips[c].nodeId !== it.nodeId) continue;
-                // the c-th real clip on the QE track (QE also lists the gaps as 'Empty')
-                var qt = qe.project.getActiveSequence().getVideoTrackAt(t), seen = -1;
+                // the same clip on the QE track: by name and start time (newer Premiere versions don't
+                // list the gaps the way older ones did, so counting clips can land on a neighbour);
+                // falling back to the c-th real clip (QE also lists the gaps as 'Empty')
+                var qt = qe.project.getActiveSequence().getVideoTrackAt(t), seen = -1, byIdx = null;
+                var want = Number(it.start.ticks);
                 for (var k = 0; k < qt.numItems; k++) {
                     var q = qt.getItemAt(k);
-                    if (!q || q.type === 'Empty') continue;
+                    if (!q || q.type === 'Empty' || /^empty$/i.test(String(q.name))) continue;
                     seen++;
-                    if (seen === c) {
-                        q.addVideoEffect(eff);
-                        return 'added';
+                    if (seen === c) byIdx = q;
+                    var qs = NaN;
+                    try { qs = Number(q.start.ticks); } catch (e1) {}
+                    if (isNaN(qs)) { try { qs = Number(q.start); } catch (e2) {} }
+                    if (q.name === it.name && !isNaN(qs) && Math.abs(qs - want) < 1000) {
+                        var n0 = -1, n1 = -1;
+                        try { n0 = q.numComponents; } catch (e3) {}
+                        var ret = q.addVideoEffect(eff);
+                        try { n1 = q.numComponents; } catch (e4) {}
+                        return 'added (QE item ' + k + ' "' + q.name + '", components ' + n0 + '->' + n1 + ', returned ' + ret + ')';
                     }
                 }
-                return 'QE clip not found on track ' + (t + 1);
+                if (byIdx && byIdx.name === it.name) { byIdx.addVideoEffect(eff); return 'added (by order)'; }
+                return 'QE clip not found on track ' + (t + 1) + (byIdx ? ' (clip ' + c + ' there is ' + byIdx.name + ')' : '');
             }
         }
         return 'clip not found for QE';
@@ -135,37 +146,87 @@ function fpv_addCrop(seq, it) {
     }
 }
 
-// Scale + position a clip (position normalised 0..1 of the sequence frame) and crop it.
-function fpv_place(id, scale, x, y, cropTop, cropRight) {
+// Motion's Rotation property: 5th in Motion (Position, Scale, Scale Width, Uniform Scale, Rotation),
+// checked by its (possibly localised) name in case the order differs.
+function fpv_rotProp(m) {
+    var re = /^(rotation|drehung|rotación|rotazione|rotação|回転|旋转)$/i, p = m.properties;
+    if (p.numItems > 4 && re.test(p[4].displayName)) return p[4];
+    for (var i = 0; i < p.numItems; i++) if (re.test(p[i].displayName)) return p[i];
+    return p.numItems > 4 ? p[4] : null;
+}
+
+// Auto rotate a clip that isn't laid out as PiP (the HD footage): turn it `deg` clockwise. When it goes
+// from lying (90/270) to upright or back, its scale is multiplied by `swapRatio` (or divided) so it
+// still fits the frame. Running it twice changes nothing.
+function fpv_rotate(id, deg, swapRatio) {
+    var seq = app.project.activeSequence;
+    if (!seq) return 'error: no active sequence';
+    var it = fpv_find(seq, id);
+    if (!it) return 'error: clip not found';
+    try {
+        var m = fpv_comp(it, 'AE.ADBE Motion', /^(motion|trajectoire|bewegung)$/i);
+        if (!m) return 'error: no Motion effect (' + fpv_listComps(it) + ')';
+        var r = fpv_rotProp(m);
+        if (!r) return 'error: no Rotation property';
+        var was = Number(r.getValue()) || 0;
+        var lying0 = Math.abs(Math.round(was / 90)) % 2 === 1, lying1 = (Math.round(deg / 90) % 2) === 1;
+        if (lying0 !== lying1 && swapRatio > 0) {
+            var sc = Number(m.properties[1].getValue());
+            m.properties[1].setValue(lying1 ? sc * swapRatio : sc / swapRatio, true);
+        }
+        r.setValue(deg, true);
+        return 'ok: rotation ' + r.getValue() + ' scale ' + m.properties[1].getValue();
+    } catch (e) {
+        return 'error: rotate: ' + e;
+    }
+}
+
+// Scale + position a clip (position normalised 0..1 of the sequence frame), turn it and crop it.
+function fpv_place(id, scale, x, y, cropTop, cropRight, deg, cropBottom, cropLeft) {
+    cropBottom = Number(cropBottom) || 0; cropLeft = Number(cropLeft) || 0;
     var seq = app.project.activeSequence;
     if (!seq) return 'error: no active sequence';
     var it = fpv_find(seq, id);
     if (!it) return 'error: clip not found';
     var steps = [];
     try {
-        var m = fpv_comp(it, 'AE.ADBE Motion', /^(motion|trajectoire)$/i);
+        var m = fpv_comp(it, 'AE.ADBE Motion', /^(motion|trajectoire|bewegung)$/i);
         if (!m) return 'error: no Motion effect (' + fpv_listComps(it) + ')';
         m.properties[0].setValue([x, y], true);     // Position
         m.properties[1].setValue(scale, true);      // Scale
+        if (deg !== undefined && deg !== null) {
+            var rp = fpv_rotProp(m);
+            if (rp) { rp.setValue(deg, true); steps.push('rotation ' + rp.getValue()); }
+        }
         var pos = m.properties[0].getValue(), sc = m.properties[1].getValue();
         steps.push('position ' + pos + ' scale ' + sc);
     } catch (e) {
         return 'error: motion: ' + e + ' (' + fpv_listComps(it) + ')';
     }
-    if (cropTop > 0 || cropRight > 0) {
-        var cropRe = /^(crop|recadrage)$/i;
-        var c = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
+    var cropRe = /^(crop|recadrage|zuschneiden)$/i;
+    var c = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
+    // a crop to set, or one already on the clip (set to the new values, also to 0)
+    if (cropTop > 0 || cropRight > 0 || cropBottom > 0 || cropLeft > 0 || c) {
         if (!c) {
             var r = fpv_addCrop(seq, it);
             steps.push('crop ' + r);
-            it = fpv_find(seq, id);
-            c = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
+            // Premiere can take a moment before the new effect shows on the clip: look again a few times
+            for (var tries = 0; tries < 6 && !c; tries++) {
+                if (tries) $.sleep(150);
+                seq = app.project.activeSequence;
+                it = fpv_find(seq, id);
+                if (it) c = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
+            }
+            steps.push('looked ' + tries + 'x');
         }
         if (!c) return 'placed; crop failed: ' + steps.join('; ') + ' [' + fpv_listComps(it) + ']';
         try {
+            c.properties[0].setValue(cropLeft, true);   // Left
             c.properties[1].setValue(cropTop, true);    // Top
             c.properties[2].setValue(cropRight, true);  // Right
-            steps.push('crop top ' + c.properties[1].getValue() + ' right ' + c.properties[2].getValue());
+            c.properties[3].setValue(cropBottom, true); // Bottom
+            steps.push('crop ' + c.properties[1].getValue() + ' ' + c.properties[2].getValue() + ' ' +
+                       c.properties[3].getValue() + ' ' + c.properties[0].getValue());
         } catch (e) {
             return 'placed; crop values failed: ' + e;
         }
@@ -352,6 +413,16 @@ function fpv_show(path) {
         if (p === path && (best === null || Number(it.start.ticks) < Number(best.start.ticks))) best = it;
     });
     if (!best) return 'missing';
+    // select it (and its linked audio) instead of whatever was selected, then move the playhead there
+    try {
+        fpv_each(seq, function (kind, t, it) {
+            try { if (it.isSelected()) it.setSelected(false, false); } catch (e) {}
+        });
+        best.setSelected(true, false);
+        var li = best.getLinkedItems();
+        if (li) for (var k = 0; k < li.numItems; k++) { try { li[k].setSelected(true, false); } catch (e) {} }
+        best.setSelected(true, true);                       // the last call refreshes the timeline
+    } catch (e) {}
     seq.setPlayerPosition(String(best.start.ticks));
     return 'ok: ' + best.start.ticks;
 }
@@ -378,6 +449,24 @@ function fpv_ensureTracks(n) {
 }
 
 // Remove the sound of DVR files (name matches the pattern) within [fromTicks, toTicks).
+// Remove the audio of the given files (full paths, as a JSON-ish list joined by "\n") between two tick
+// positions: the cameras whose audio you set to "removed".
+function fpv_dropAudioPaths(list, fromTicks, toTicks) {
+    var seq = app.project.activeSequence, want = {}, n = 0, parts = String(list).split('\n');
+    if (!seq) return 'error: no active sequence';
+    for (var i = 0; i < parts.length; i++) if (parts[i]) want[parts[i].replace(/\\/g, '/').toLowerCase()] = true;
+    for (var t = 0; t < seq.audioTracks.numTracks; t++) {
+        var clips = seq.audioTracks[t].clips;
+        for (var c = clips.numItems - 1; c >= 0; c--) {
+            if (Number(clips[c].start.ticks) >= toTicks || Number(clips[c].end.ticks) <= fromTicks) continue;
+            var p = '';
+            try { p = clips[c].projectItem.getMediaPath(); } catch (e) {}
+            if (want[p.replace(/\\/g, '/').toLowerCase()]) { clips[c].remove(false, false); n++; }
+        }
+    }
+    return 'ok: ' + n;
+}
+
 function fpv_dropAudio(pattern, fromTicks, toTicks) {
     var seq = app.project.activeSequence, re = new RegExp(pattern, 'i'), n = 0;
     for (var t = 0; t < seq.audioTracks.numTracks; t++) {
