@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "com.fpvsync.crophelper",
   "name": "FPV Sync Crop Helper",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "main": "index.html",
   "host": {
     "app": "premierepro",
@@ -10,7 +10,7 @@
   },
   "requiredPermissions": {
     "network": {
-      "domains": ["http://127.0.0.1:47653", "http://localhost:47653"]
+      "domains": ["http://localhost:47653"]
     }
   },
   "entrypoints": [

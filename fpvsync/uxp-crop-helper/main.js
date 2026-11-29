@@ -5,8 +5,9 @@
 // and reports back. FPV Sync then sets the crop values itself, as before.
 const ppro = require('premierepro');
 
-const BASES = ['http://127.0.0.1:47653', 'http://localhost:47653'];
-let URL_BASE = BASES[0], fails = 0;
+// by name: UXP refuses 127.0.0.1 even when the manifest lists it
+const URL_BASE = 'http://localhost:47653';
+let fails = 0;
 const CROP = 'AE.ADBE AECrop';
 const CLIP = 1;                                     // Constants.TrackItemType.Clip
 let busy = false;
@@ -124,7 +125,6 @@ async function poll() {
     }
   } catch (e) {
     fails++;
-    if (fails % 4 === 0) URL_BASE = BASES[(BASES.indexOf(URL_BASE) + 1) % BASES.length];   // try the other address
     if (fails < 5 || fails % 20 === 0) console.error('FPV Sync Crop Helper: ' + URL_BASE + ': ' + (e && e.message || e));
     show(false, 'Waiting for the FPV Sync panel… (' + (e && e.message || e) + ')');
   } finally {
