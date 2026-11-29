@@ -3331,6 +3331,124 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
     return placements, report
 
 
+# ------------------------------------------------------------ auto rotate
+ORIENT = "orient2"              # cache key; bump when the orientation detector changes
+ORIENT_N = 12                   # frames looked at per clip
+ORIENT_SZ = 96                  # each frame scaled to ORIENT_SZ x ORIENT_SZ
+ORIENT_SURE = 0.12              # margin below this: the clip alone isn't sure, its camera decides
+ORIENT_SIDE = 0.05              # symmetry margin: a clip is surely upright/upside down, or surely sideways
+
+
+def _orient_frames(path):
+    """ORIENT_N small RGB frames (float32, ORIENT_SZ^2 x 3) spread over the clip, as Premiere shows them
+    (ffmpeg applies the file's rotation metadata, like Premiere does)."""
+    try:
+        dur = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).strip())
+    except Exception:
+        dur = 0.0
+    times = [dur * (i + 0.5) / ORIENT_N for i in range(ORIENT_N)] if dur > 1 else [0.0]
+    s = ORIENT_SZ
+
+    def grab(t):
+        try:
+            buf = run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", path, "-map", "0:v:0", "-frames:v", "1",
+                       "-vf", f"scale={s}:{s}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        except Exception:
+            return None
+        if len(buf) < s * s * 3:
+            return None
+        return np.frombuffer(buf[: s * s * 3], np.uint8).reshape(s, s, 3).astype(np.float32)
+
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        return [f for f in ex.map(grab, times) if f is not None]
+
+
+def _upright_score(f):
+    """How much an RGB frame looks the right way up: sky (brighter, bluer, smoother) at the top,
+    ground (darker, more texture) at the bottom. ~0 for frames without a sky (indoors, hands)."""
+    L = f.mean(2)
+    br = f[..., 2] - f[..., 0]
+    g = np.abs(np.diff(L, axis=0))[:, :-1] + np.abs(np.diff(L, axis=1))[:-1, :]
+    n = L.shape[0]
+    a, b = int(n * 0.3), int(n * 0.7)
+    sd = L.std() + 8.0
+    s_lum = (L[:a].mean() - L[b:].mean()) / sd
+    s_blue = (br[:a].mean() - br[b:].mean()) / (np.abs(br).mean() + 8.0)
+    gt, gb = g[:a].mean(), g[b - 1:].mean()
+    s_tex = (gb - gt) / (gb + gt + 1.0)
+    # also: the horizon runs left-right, so brightness changes more top-to-bottom than side-to-side
+    rows, cols = L.mean(1), L.mean(0)
+    s_axis = (np.abs(rows[: n // 2].mean() - rows[n // 2:].mean()) -
+              np.abs(cols[: n // 2].mean() - cols[n // 2:].mean())) / sd
+    return float(s_lum + 0.5 * s_blue + 1.2 * s_tex + 0.3 * s_axis)
+
+
+def _symmetry(f):
+    """left-right minus up-down mirror similarity: > 0 for a frame the right way up or upside down
+    (scenes, radios and OSDs are far more symmetric left-right), < 0 for a frame lying on its side."""
+    L = f.mean(2)
+    L = (L - L.mean()) / (L.std() + 1.0)
+    return float((L * L[:, ::-1]).mean() - (L * L[::-1, :]).mean())
+
+
+def orient_scores(frames):
+    """{degrees clockwise to rotate the clip: score} for 0/90/180/270, averaged over the frames."""
+    out = {}
+    for deg in (0, 90, 180, 270):
+        k = -deg // 90                               # np.rot90 turns counter-clockwise
+        sc = [max(-3.0, min(3.0, _upright_score(np.rot90(f, k)))) + 2.0 * _symmetry(np.rot90(f, k)) for f in frames]
+        out[deg] = float(np.mean(sc)) if sc else 0.0
+    return out
+
+
+def detect_orientation(path):
+    """{"deg": rotation that makes the clip upright, "margin": how sure, "scores": {...}}"""
+    def fn():
+        frames = _orient_frames(path)
+        if not frames:
+            return {"deg": 0, "margin": 0.0, "scores": {}}
+        sc = orient_scores(frames)
+        best = sorted(sc, key=sc.get, reverse=True)
+        return {"deg": best[0], "margin": round(sc[best[0]] - sc[best[1]], 3),
+                "side": round(float(np.mean([_symmetry(f) for f in frames])), 3),
+                "scores": {str(k): round(v, 3) for k, v in sc.items()}}
+    r = cached(ORIENT, path, fn)
+    return r
+
+
+def orient_job(job):
+    """Rotation per file. job: paths, groups {camera key: [paths]}, fixed {camera key: deg} (set by hand).
+    A clip that isn't sure on its own takes its camera's majority (the cameras sit on the same mount)."""
+    paths = list(dict.fromkeys(job.get("paths") or []))
+    groups = job.get("groups") or {}
+    fixed = {k: int(v) % 360 for k, v in (job.get("fixed") or {}).items() if v not in (None, "", "auto")}
+    cam_of = {p: k for k, ps in groups.items() for p in ps}
+    det = {}
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(3) as ex:
+        for p, r in zip(paths, ex.map(detect_orientation, paths)):
+            det[p] = r or {"deg": 0, "margin": 0.0}
+    votes = {}
+    for p, r in det.items():
+        if r["margin"] >= ORIENT_SURE:
+            v = votes.setdefault(cam_of.get(p), {})
+            v[r["deg"]] = v.get(r["deg"], 0.0) + r["margin"]
+    out = {}
+    for p in paths:
+        cam, r = cam_of.get(p), det[p]
+        if cam in fixed:
+            out[p] = {"deg": fixed[cam], "how": "set by hand"}
+        elif r["margin"] >= ORIENT_SURE:
+            out[p] = {"deg": r["deg"], "how": "detected", "margin": r["margin"]}
+        elif votes.get(cam):
+            v = votes[cam]
+            out[p] = {"deg": max(v, key=v.get), "how": "same as its camera", "margin": r["margin"]}
+        else:
+            out[p] = {"deg": 0, "how": "unsure", "margin": r["margin"]}
+    return {"rot": out}
+
+
 # -------------------------------------------------- job mode (Premiere panel)
 TIMED_STEPS = ["detect_armed_runs", "detect_prop_onsets", "motion_signal", "refine_by_motion", "armed_near",
                "media_info", "audio_envelope", "_decode_small"]
@@ -3358,6 +3476,14 @@ def process_job(job_path, out_path):
             res = estimate_actions(job)
         except Exception as e:
             res = {"error": str(e)}
+        json.dump(res, open(out_path, "w", encoding="utf-8"))
+        return
+    if job.get("mode") == "orient":                 # Auto rotate: which way up each clip is
+        try:
+            res = orient_job(job)
+        except Exception as e:
+            import traceback
+            res = {"error": str(e), "trace": traceback.format_exc()}
         json.dump(res, open(out_path, "w", encoding="utf-8"))
         return
     if job.get("mode") == "cameras":                # the picker: camera groups with their roles

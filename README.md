@@ -69,6 +69,13 @@ Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggl
 **Updating:** download the newest release ZIP and run `install.bat` again. The analysis cache and your settings are kept, so footage it has already read stays fast.
 **Removing:** run `uninstall.bat`.
 
+## Extras
+
+- **Auto rotate** (off by default) turns clips upright by 0/90/180/270°, judging by sky and ground. It can be wrong, above all on stickcams: pick a fixed turn next to the camera instead.
+- **Audio kept / removed** for every camera. HD and stickcam sound is still used for syncing.
+- **PiP Layout** for HD, DVR and stickcam: Auto, Fill, Fit, Width or Custom (position, scale, rotation), crop on four sides, and templates. HD on Auto is left as it is.
+- **Crop Helper** (`fpvsync/uxp-crop-helper`): a small UXP panel that adds the Crop effect and selects clips, which the panel couldn't do itself in Premiere Pro 2027 on macOS. `install.command` installs it; keep it open next to FPV Sync. They talk over `127.0.0.1:47653`.
+
 ## Use
 
 Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
@@ -129,4 +136,4 @@ The stickcam is lined up by sound, so it helps if both cameras hear the same thi
 - **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check** mark; sync them by hand or with **Sync**.
 - **Something else:** `%APPDATA%\Adobe\CEP\extensions\fpvsync\panel_log.txt` shows what the panel asked Premiere to do, and `timing_log.jsonl` next to it shows what each run did.
 
-macOS support is new and has only been tried on one Mac. On Premiere Pro 2027 for macOS the DVR's Crop effect couldn't be added.
+macOS support is new and has only been tried on one Mac. The Crop Helper, auto rotate and the extended layouts haven't been tried on Windows.

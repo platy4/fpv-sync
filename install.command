@@ -57,4 +57,20 @@ case "$a" in
   *) bad "Not changed: Premiere won't load FPV Sync until you turn it on." ;;
 esac
 
-echo; echo "Restart Premiere Pro, then open Window > Extensions > FPV Sync."
+# 5. The Crop Helper (UXP). The old version goes first: with two registered, Premiere loads the old one
+UPIA="/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent"
+echo
+read -r -p "Install the Crop Helper panel (adds the Crop effect and selects clips in Premiere 2027)? [y/N] " a
+case "$a" in
+  [yY]*)
+    if [ ! -x "$UPIA" ]; then bad "Adobe's plugin installer wasn't found: update the Creative Cloud app."
+    else
+      T="$(mktemp -d)"
+      (cd "$SRC/uxp-crop-helper" && zip -q -X "$T/FPV-Sync-Crop-Helper.ccx" manifest.json index.html main.js)
+      "$UPIA" --remove "FPV Sync Crop Helper" >/dev/null 2>&1
+      if "$UPIA" --install "$T/FPV-Sync-Crop-Helper.ccx" 2>&1 | grep -q "Installation Successful"; then ok "Crop Helper installed"
+      else bad "The Crop Helper couldn't be installed."; fi
+      rm -rf "$T"
+    fi ;;
+esac
+echo; echo "Restart Premiere Pro, then open Window > Extensions > FPV Sync and Window > UXP Plugins > FPV Sync Crop Helper."
