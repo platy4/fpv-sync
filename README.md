@@ -72,8 +72,8 @@ Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggl
 ## Extras
 
 - **Auto rotate** (off by default) turns clips upright by 0/90/180/270°, judging by sky and ground. It can be wrong, above all on stickcams: pick a fixed turn next to the camera instead.
-- **Audio kept / removed** for every camera. HD and stickcam sound is still used for syncing.
-- **PiP Layout** for HD, DVR and stickcam: Auto, Fill, Fit, Width or Custom (position, scale, rotation), crop on four sides, and templates. HD on Auto is left as it is.
+- **Audio kept / removed** for every camera. It only affects the timeline: the sound is still used for matching and syncing.
+- **PiP Layout** for HD, DVR and stickcam: Auto, Fill, Fit, Width or Custom (position, scale, rotation), crop on four sides, and templates. The built-in **Default** template is HD on Fill, DVR and stickcam 500 px wide in the bottom corners. HD on Auto is left as it is.
 - **Crop Helper** (`fpvsync/uxp-crop-helper`): a small UXP panel that adds the Crop effect and selects clips, which the panel couldn't do itself in Premiere Pro 2027 on macOS. `install.command` installs it; keep it open next to FPV Sync. They talk over `127.0.0.1:47653`.
 
 ## Use
@@ -83,7 +83,7 @@ Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Syn
 1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, and its instructions show underneath.
 2. **Select the clips** in the timeline (Ctrl+A for everything, ⌘A on a Mac).
 3. **Say what each camera is.** The panel lists the cameras in your selection, read from the files themselves (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), and you set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it.
-   DVR cameras also get an **Audio kept / Audio removed** button. Keep it if your goggles record sound through a mic: that sound then also helps match the flights. Set it to removed if your goggles record silence: the DVR sound is taken out of the timeline and never listened to.
+   Cameras with a role also get an **Audio kept / Audio removed** button: removed takes their sound out of the timeline. The goggles' sound still helps match the flights.
 4. Click **Start**.
 
 <p align="center"><img src="panel-cameras.png" width="480" alt="The cameras in the selection with their roles, and the PiP Layout settings with a box being dragged to a new spot"></p>

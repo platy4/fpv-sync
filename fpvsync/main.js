@@ -411,9 +411,11 @@ const cams = { groups: [], ctx: null, sig: null, busy: false, again: false, star
 function rolesNow() {                       // { camera key: role } as the list shows it
   return Object.fromEntries(cams.groups.map((g) => [g.key, cams.chosen[g.key] || g.role || '']));
 }
-function micPaths() {                       // the DVR files whose audio you keep (goggles with a mic)
+function micPaths() {                       // the DVR files whose sound may help matching (goggles with a mic)
+  // all of them: the Audio button only decides what stays in the timeline. Some flights match by the
+  // goggles' sound alone, and the sound match has thresholds that silence shouldn't pass.
   const roles = rolesNow();
-  return cams.groups.filter((g) => roles[g.key] === 'dvr' && audioKept(g.key)).flatMap((g) => g.paths || []);
+  return cams.groups.filter((g) => roles[g.key] === 'dvr').flatMap((g) => g.paths || []);
 }
 // the files whose audio you removed (any camera with a role), and taking it out of the timeline
 function mutedPaths() {
@@ -457,8 +459,8 @@ function drawPicker() {
       <span class="why">${esc(g.folders.join(', '))}${g.known ? '' : ' · <i>new camera</i>'}</span></span>
       ${role && role !== 'leave' ? `<button class="snd${audioKept(g.key) ? '' : ' off'}" data-k="${k}"${prog.running ? ' disabled' : ''}
         title="${role === 'dvr'
-          ? (audioKept(g.key) ? 'Click to remove the DVR audio (goggles without a mic record silence)'
-                              : 'Click to keep the DVR audio (goggles with a mic)')
+          ? (audioKept(g.key) ? 'Click to remove the DVR audio from the timeline (it is still used for matching)'
+                              : 'Click to keep the DVR audio in the timeline')
           : (audioKept(g.key) ? "Click to remove this camera's audio from the timeline (it is still used for syncing)"
                               : "Click to keep this camera's audio in the timeline")}">` +
         `${audioKept(g.key) ? ICON_SPK + 'Audio kept' : ICON_MUTE + 'Audio removed'}</button>` : ''}
@@ -589,8 +591,8 @@ const ANCHOR_NAME = { tl: 'Top-left', tc: 'Top-centre', tr: 'Top-right', ml: 'Mi
                       mr: 'Middle-right', bl: 'Bottom-left', bc: 'Bottom-centre', br: 'Bottom-right' };
 // hd.mode: 'auto' leaves the HD clips as they are; 'fill' covers the frame (edges cut off: reels), 'fit' shows
 // all of it, 'width' makes it that many px wide; hd.at is where it sits
-const pipSet = { on: { build: true, sync: true }, dvr: { at: 'br', mode: 'auto', width: null },
-                 stick: { at: 'bl', mode: 'auto', width: null }, hd: { at: 'c', mode: 'auto', width: null },
+const pipSet = { on: { build: true, sync: true }, dvr: { at: 'br', mode: 'width', width: 500 },
+                 stick: { at: 'bl', mode: 'width', width: 500 }, hd: { at: 'c', mode: 'fill', width: null },
                  audio: {} };                // audio: { DVR camera key: false } where its audio is removed
 // templates: { name: { dvr, stick, hd, seq: [w, h] } } - layouts saved under a name (e.g. "Instagram Reel")
 const templates = {};
