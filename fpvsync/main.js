@@ -727,10 +727,29 @@ function drawPip() {
     return `<div class="pip ${kind}${auto ? ' auto' : ''}${pipSet[kind].mode === 'custom' ? ' free' : ''}" data-kind="${kind}" ` +
       `style="left:${l}px;top:${t}px;width:${w}px;height:${h}px">${{ dvr: 'DVR', stick: 'Stick', hd: 'HD' }[kind]}</div>`;
   });
+  // a template keeps px, so in a sequence of another size its clips can land outside the picture
+  const warns = [], made = curOk && templates[cur] && templates[cur].seq;
+  if (seq && made && (made[0] !== SW || made[1] !== SH)) {
+    warns.push(`Template “${cur}” was made for ${made[0]}×${made[1]}, but this sequence is ${SW}×${SH}. ` +
+      'Positions and sizes may be off: open a matching sequence or load another template.');
+  }
+  // less than 5 % of it in the picture (with the turn typed in or set for its camera, where there is one)
+  const gone = kinds.filter((kind) => {
+    if (!seq || !laidKind(kind)) return false;
+    const s = pipSet[kind], roles = rolesNow(), g = cams.groups.find((x) => roles[x.key] === kind);
+    const own = s.mode === 'custom' && s.custom && typeof s.custom.rotation === 'number' ? s.custom.rotation : null;
+    const deg = own !== null ? own : (rotSet.on && g && Number(rotSet.cam[g.key])) || 0;
+    const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, ((Math.round(deg / 90) % 4) + 4) % 4, SW, SH);
+    const [l, t, w, h] = p.vis;
+    const inW = Math.min(SW, l + w) - Math.max(0, l), inH = Math.min(SH, t + h) - Math.max(0, t);
+    return w <= 0 || h <= 0 || inW <= 0 || inH <= 0 || inW * inH < 0.05 * w * h;
+  });
+  if (gone.length) warns.push(`${gone.map((kind) => ROLE_NAME[kind]).join(', ')}: outside the picture or cropped away.`);
+  const warnBox = warns.length ? `<div class="pipwarn">${warns.map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : '';
   box.className = 'pipbox' + (tick ? (on ? '' : ' off') : ' plain');
   box.innerHTML = (tick ? `<label><input type="checkbox" id="pipon"${on ? ' checked' : ''}${dis}>PiP Layout</label>`
                         : '<div class="lbl">PiP Layout</div>') +
-    `<div class="body">${tplRow}<div class="pipgrid"><div class="piprows">${rows.join('')}` +
+    `<div class="body">${tplRow}${warnBox}<div class="pipgrid"><div class="piprows">${rows.join('')}` +
     `<div class="pipnote" id="pipnote">Drag a box to move it: it snaps to the corners, edges and centre (Custom: anywhere).</div></div>` +
     `<div class="preview" id="pipprev" style="width:${PW}px;height:${PH}px">${boxes.join('')}` +
     `<span class="tag">${SW}×${SH} sequence</span></div></div>` +
