@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+// macOS: Premiere started from the Dock has no Homebrew in PATH (ffmpeg/ffprobe)
+if (process.platform === 'darwin') process.env.PATH = '/opt/homebrew/bin:/usr/local/bin:' + (process.env.PATH || '');
 
 const panelDir = fs.realpathSync(path.dirname(
   decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, '$1')));
@@ -23,6 +25,7 @@ function logLine(s) {
 }
 
 const $ = (id) => document.getElementById(id);
+const SELECT_ALL = process.platform === 'darwin' ? '⌘A' : 'Ctrl+A';   // the shortcut named in the help texts
 // the version at the top, from the panel's own manifest (so it can't go out of date)
 try {
   const mv = /ExtensionBundleVersion="([^"]+)"/.exec(fs.readFileSync(path.join(panelDir, 'CSXS', 'manifest.xml'), 'utf8'));
@@ -60,7 +63,8 @@ $('stop').addEventListener('click', () => {
   } else if (active.stop === 1) {
     active.stop = 2;
     $('stoptxt').textContent = 'Cancelling…';
-    cp.exec(`taskkill /pid ${active.child.pid} /T /F`, { windowsHide: true }, () => {});
+    if (process.platform === 'win32') cp.exec(`taskkill /pid ${active.child.pid} /T /F`, { windowsHide: true }, () => {});
+    else { try { active.child.kill('SIGKILL'); } catch (e) {} }
   }
 });
 
@@ -331,7 +335,7 @@ async function busy(fn) {
 // ---- actions: the three buttons are a menu (the picked one is blue); Start is the only way to run one.
 const ACTIONS = {
   build: { start: 'Start matching',
-    help: 'Select your HD, DVR and stickcam footage in the timeline (Ctrl+A for everything), set what each camera ' +
+    help: `Select your HD, DVR and stickcam footage in the timeline (${SELECT_ALL} for everything), set what each camera ` +
           'is below, then Start. Flights are matched, synced and laid out in recording order where the selection ' +
           "was; clips you didn't select are never changed." },
   sync: { start: 'Start syncing',
@@ -348,7 +352,7 @@ let action = 'build';
 // files' metadata, one row per camera and resolution) and follows the selection in Premiere. The user sets
 // each one's role, which is remembered for that camera; nothing is guessed (a new camera starts on "Choose…").
 const ROLE_OPTS = [['dvr', 'DVR'], ['hd', 'HD'], ['stick', 'Stickcam'], ['leave', 'None']];
-const EMPTY_MSG = 'Select the clips in the timeline (Ctrl+A for everything).';
+const EMPTY_MSG = `Select the clips in the timeline (${SELECT_ALL} for everything).`;
 const cams = { groups: [], ctx: null, sig: null, busy: false, again: false, startAfter: false, chosen: {}, note: '' };
 
 function rolesNow() {                       // { camera key: role } as the list shows it

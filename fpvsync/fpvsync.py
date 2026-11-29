@@ -174,12 +174,17 @@ def ensure_ffmpeg():
         dirs += glob.glob(os.path.join(la, r"Microsoft\WinGet\Packages\*FFmpeg*\*\bin"))
         dirs += [r"C:\ffmpeg\bin", r"C:\ProgramData\chocolatey\bin", os.path.join(up, r"scoop\shims")]
         dirs += glob.glob(r"C:\Program Files*\ffmpeg*\bin")
+    if sys.platform == "darwin":
+        dirs += ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
     for d in dirs:
         d = d.strip().strip('"')
         exe = ".exe" if os.name == "nt" else ""
         if d and os.path.isfile(os.path.join(d, "ffprobe" + exe)) and os.path.isfile(os.path.join(d, "ffmpeg" + exe)):
             os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
             return
+    if sys.platform == "darwin":
+        raise RuntimeError("ffmpeg isn't installed, or the Mac can't find it. Open Terminal, run "
+                           "'brew install ffmpeg', then restart Premiere Pro and try again.")
     raise RuntimeError("ffmpeg isn't installed, or Windows can't find it. Open a terminal (cmd), run "
                        "'winget install Gyan.FFmpeg', then restart the PC and try again.")
 

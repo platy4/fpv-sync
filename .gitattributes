@@ -1,0 +1,2 @@
+# bash needs LF, whatever the checkout settings
+install.command text eol=lf
