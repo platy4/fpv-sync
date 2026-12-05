@@ -12,21 +12,22 @@ A Premiere Pro panel that syncs your **HD camera** footage, your **stickcam** an
 
 ## What it syncs
 
-- **HD camera:** DJI Action 2, GoPro, any camera on the quad.
+- **HD camera:** DJI Action, GoPro, any camera on the quad.
 - **Stickcam:** any camera filming your hands on the radio.
 - **Analog DVR:** any resolution and framerate, NTSC or PAL.
 
 ## How it works - the magic that'll save you hours of manual work
 
-**Stickcam → sound matching.** The panel slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound: talking or clapping before takeoff will help it identify clips even better.
+**Stickcam → sound matching.** FPV Sync compares the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound, talking or clapping before takeoff will help it identify clips even better.
 
 **Analog DVR → a few signals combined:**
 - **ARMED:** the frame where Betaflight's ARMED message appears, lined up with the moment the props spin up in the HD sound. That's what syncs it to the frame. *Needs the stock OSD font, see [Analog OSD font](#analog-osd-font).*
 - **Motion:** how the picture moves, compared between the DVR and the HD clip. It finds which clips go together, double-checks syncs, and takes over when there's no ARMED or the props can't be heard.
-- **Clocks and file numbers:** the recording times and numbering in the files keep flights in order and pair them quickly.
 - **Goggles mic:** if your goggles record sound, it helps pair the flights too.
 
-<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: the Flights tab, one line per flight with its HD, stickcam and DVR clips"></p>
+Any type of footage is helped by **Camera clocks and file numbers** aswell to files keep flights in order and pair them quickly when usable.
+
+Overall a bunch of signals are combined and/or used as fallback to sync any source as fast and accurately as possible !
 
 ## Analog OSD font
 
@@ -53,7 +54,7 @@ Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Syn
 
 ### Match & Sync
 
-The killer feature : Throw your HD, stickcam and DVR clips in a sequence (their order and placement don't matter), select them all and Start. It Matches and Syncs all of them and place them in recording order. Footage without a match stays in its place in time, so DVR-only or HD-only clips are easy to find.
+**The main feature** : Throw your HD, stickcam and DVR clips in a sequence (their order and placement don't matter), select them all and Start. It Matches and Syncs all of them and place them in recording order. Footage without a match stays in its place in time, so DVR-only or HD-only clips are easy to find.
 
 Clips you didn't select (other cameras, B-roll) stay untouched.
 
@@ -93,10 +94,14 @@ Save a layout as a **preset** to reuse it. Presets keep sizes relative to the se
 
 Three tabs pop:
 - **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
+
+<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: the Flights tab, one line per flight with its HD, stickcam and DVR clips"></p>
+
 - **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
-- **Report:** only what needs your attention, grouped by problem, explained once: synced but worth a look, then not synced, then notes.
 
 <p align="center"><img src="panel-hover.png" width="480" alt="The Files tab after a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
+
+- **Report:** Errors and debugging stuff, grouped by problem and explained : synced but worth a look, not synced and notes.
 
 <p align="center"><img src="panel-report.png" width="480" alt="The Report tab: three DVR clips whose clocks didn't line up with the session, each synced anyway by motion or the goggles mic"></p>
 
