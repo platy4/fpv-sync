@@ -45,19 +45,13 @@ Custom fonts and the other presets draw the letters differently, and arming won'
 
 Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**. The book button at the top right opens this page.
 
-1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue.
-2. **Select the clips** in the timeline (Ctrl+A for everything).
-3. **Say what each camera is.** The panel lists the cameras in your selection grouped by resolution, (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), set each one to **HD**, **Stickcam**, **DVR**, **Ground cam** or **None**. Ground cams number themselves: pick *Ground cam 2* and a *Ground cam 3* shows up for the next one. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it. If you use the same camera for Stickcam and HD footage, set it to a different resolution and FPV Sync will detect both as different groups that you can then assign to HD and Stickcam.
-4. **Sound button** : decides whether that camera's sound stays in the timeline or not (the DVR's is removed by default). FPV Sync uses the sound signals anyhow for Matching and Syncing.
-5. Click **Start**, at the bottom of the panel.
-
-<p align="center"><img src="panel-cameras.png" width="880" alt="The Match & Sync tab, annotated: pick an action, sound kept or removed per camera, the role menu open (DVR, HD, Stickcam, Ground cam, None), the PiP Layout tickbox, Ready and Start, and the help button"></p>
-
 ### Match & Sync
 
 **The main feature** : Throw your HD, stickcam and DVR clips in a sequence (their order and placement don't matter), select them all and Start. It Matches and Syncs all of them and place them in recording order. Footage without a match stays in its place in time, so DVR-only or HD-only clips are easy to find.
 
 Clips you didn't select (other cameras, B-roll) stay untouched.
+
+<p align="center"><img src="panel-cameras.png" width="880" alt="The Match & Sync tab, annotated: pick an action, sound kept or removed per camera, the role menu open (DVR, HD, Stickcam, Ground cam, None), the PiP Layout tickbox, Ready and Start, and the help button"></p>
 
 ### Sync
 
@@ -77,7 +71,7 @@ Set it up in the preview, which has the shape of your sequence:
 
 <p align="center"><img src="panel-pip.png" width="880" alt="PiP Layout, annotated: presets, each camera's layout (Fill frame, Fit frame, Free, None), Crop & rotate, Keep shape, and the stickcam being dragged in the preview with pink snap lines"></p>
 
-**Crop & rotate** opens a still of that camera's footage for fine adjustments: crop, quarter turns, and a fine tilt (±45°) with the ruler under the still. A tilted clip is always cropped enough to never show empty corners.
+**Crop & rotate** opens a still of that camera's footage for fine adjustments: crop, quarter turns, and a fine tilt with the ruler under it. A tilted clip is always cropped enough to never show empty corners.
 
 <p align="center"><img src="panel-crop.png" width="880" alt="The Crop & rotate popup on a stickcam still, annotated: another frame, the crop window, the fine tilt ruler at +3.5°, quarter turns, Symmetric and Keep shape"></p>
 
@@ -94,11 +88,11 @@ Save a layout as a **preset** to reuse it. Presets keep sizes relative to the se
 ### After processing
 
 Three tabs pop:
-- **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
+- **Flights:** one line per flight, with what was matched with what.
 
 <p align="center"><img src="panel.png" width="880" alt="The panel after Match & Sync, annotated: the summary line, the Flights / Files / Report tabs, one line per flight with its HD, stickcam and DVR clips, and a line lit up for the clip selected in the timeline"></p>
 
-- **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
+- **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced.
 
 <p align="center"><img src="panel-hover.png" width="720" alt="The Files tab after a run, with the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
 
