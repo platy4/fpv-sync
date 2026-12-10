@@ -14,11 +14,12 @@ A Premiere Pro panel that syncs your **HD camera** footage, your **stickcam** an
 
 - **HD camera:** DJI Action, GoPro, any camera on the quad.
 - **Stickcam:** any camera filming your hands on the radio.
+- **Ground cams:** any camera filming from the ground (a tripod, a friend's phone), as many as you like.
 - **Analog DVR:** any resolution and framerate, NTSC or PAL.
 
 ## How it works - the magic that'll save you hours of manual work
 
-**Stickcam → sound matching.** FPV Sync compares the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound, talking or clapping before takeoff will help it identify clips even better.
+**Stickcam and ground cams → sound matching.** FPV Sync compares their soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound, talking or clapping before takeoff will help it identify clips even better.
 
 **Analog DVR → a few signals combined:**
 - **ARMED:** the frame where Betaflight's ARMED message appears, lined up with the moment the props spin up in the HD sound. That's what syncs it to the frame. *Needs the stock OSD font, see [Analog OSD font](#analog-osd-font).*
@@ -42,11 +43,11 @@ Custom fonts and the other presets draw the letters differently, and arming won'
 
 ## Use
 
-Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
+Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**. The book button at the top right opens this page.
 
 1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue.
 2. **Select the clips** in the timeline (Ctrl+A for everything).
-3. **Say what each camera is.** The panel lists the cameras in your selection grouped by resolution, (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it. If you use the same camera for Stickcam and HD footage, set it to a different resolution and FPV Sync will detect both as different groups that you can then assign to HD and Stickcam.
+3. **Say what each camera is.** The panel lists the cameras in your selection grouped by resolution, (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), set each one to **HD**, **Stickcam**, **DVR**, **Ground cam** or **None**. Ground cams number themselves: pick *Ground cam 2* and a *Ground cam 3* shows up for the next one. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it. If you use the same camera for Stickcam and HD footage, set it to a different resolution and FPV Sync will detect both as different groups that you can then assign to HD and Stickcam.
 4. **Sound button** : decides whether that camera's sound stays in the timeline or not (the DVR's is removed by default). FPV Sync uses the sound signals anyhow for Matching and Syncing.
 5. Click **Start**, at the bottom of the panel.
 
@@ -71,16 +72,16 @@ Set up camera placement presets and apply them in one click. For each camera, pi
 - **None:** Unused, if your preset doesn't use a type of camera.
 
 Set it up in the preview, which has the shape of your sequence:
-- **Drag a box** to move it, and **a corner** to resize it in **Free** mode
+- **Drag a box** to move it, **a corner** to resize it, and **a side** to crop it. Tick **Keep shape** on a camera's line to resize it by its corners only.
 - It **snaps** to the frame's edges, center lines and other cameras, (hold **Alt** to place it freely).
 
 <p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Reel 9:16 + Stickcam on a 1080×1920 sequence: HD on top, the stickcam in the middle (cropped, turned 180°), the DVR at the bottom; the stickcam is being dragged and snaps between the other two"></p>
 
-**Crop & rotate** opens a still of that camera's footage for fine adjustments.
+**Crop & rotate** opens a still of that camera's footage for fine adjustments: crop, quarter turns, and a fine tilt (±45°) with the ruler under the still. A tilted clip is always cropped enough to never show empty corners.
 
 <p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
 
-Save a layout as a **preset** to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized.
+Save a layout as a **preset** to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized. Switch between a 16:9 and a 9:16 sequence and the last preset you used on that shape is loaded.
 
 ### While it runs
 
