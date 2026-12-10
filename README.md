@@ -51,7 +51,7 @@ Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Syn
 4. **Sound button** : decides whether that camera's sound stays in the timeline or not (the DVR's is removed by default). FPV Sync uses the sound signals anyhow for Matching and Syncing.
 5. Click **Start**, at the bottom of the panel.
 
-<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a speaker button, and Start at the bottom"></p>
+<p align="center"><img src="panel-cameras.png" width="880" alt="The Match & Sync tab, annotated: pick an action, sound kept or removed per camera, the role menu open (DVR, HD, Stickcam, Ground cam, None), the PiP Layout tickbox, Ready and Start, and the help button"></p>
 
 ### Match & Sync
 
@@ -75,11 +75,11 @@ Set it up in the preview, which has the shape of your sequence:
 - **Drag a box** to move it, **a corner** to resize it, and **a side** to crop it. Tick **Keep shape** on a camera's line to resize it by its corners only.
 - It **snaps** to the frame's edges, center lines and other cameras, (hold **Alt** to place it freely).
 
-<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Reel 9:16 + Stickcam on a 1080×1920 sequence: HD on top, the stickcam in the middle (cropped, turned 180°), the DVR at the bottom; the stickcam is being dragged and snaps between the other two"></p>
+<p align="center"><img src="panel-pip.png" width="880" alt="PiP Layout, annotated: presets, each camera's layout (Fill frame, Fit frame, Free, None), Crop & rotate, Keep shape, and the stickcam being dragged in the preview with pink snap lines"></p>
 
 **Crop & rotate** opens a still of that camera's footage for fine adjustments: crop, quarter turns, and a fine tilt (±45°) with the ruler under the still. A tilted clip is always cropped enough to never show empty corners.
 
-<p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
+<p align="center"><img src="panel-crop.png" width="880" alt="The Crop & rotate popup on a stickcam still, annotated: another frame, the crop window, the fine tilt ruler at +3.5°, quarter turns, Symmetric and Keep shape"></p>
 
 Save a layout as a **preset** to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized. Switch between a 16:9 and a 9:16 sequence and the last preset you used on that shape is loaded.
 
@@ -96,11 +96,11 @@ Save a layout as a **preset** to reuse it. Presets keep sizes relative to the se
 Three tabs pop:
 - **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
 
-<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: the Flights tab, one line per flight with its HD, stickcam and DVR clips"></p>
+<p align="center"><img src="panel.png" width="880" alt="The panel after Match & Sync, annotated: the summary line, the Flights / Files / Report tabs, one line per flight with its HD, stickcam and DVR clips, and a line lit up for the clip selected in the timeline"></p>
 
 - **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
 
-<p align="center"><img src="panel-hover.png" width="480" alt="The Files tab after a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
+<p align="center"><img src="panel-hover.png" width="720" alt="The Files tab after a run, with the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
 
 - **Report:** Errors and debugging stuff, grouped by problem and explained : synced but worth a look, not synced and notes.
 
