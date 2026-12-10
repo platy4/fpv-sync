@@ -14,7 +14,7 @@ A Premiere Pro panel that syncs your **HD camera** footage, your **stickcam** an
 
 - **HD camera:** DJI Action, GoPro, any camera on the quad.
 - **Stickcam:** any camera filming your hands on the radio.
-- **Ground cams:** any camera filming from the ground (a tripod, a friend's phone), as many as you like.
+- **Ground cams:** any camera filming from the ground (a tripod, a face cam etc), as many as you like.
 - **Analog DVR:** any resolution and framerate, NTSC or PAL.
 
 ## How it works - the magic that'll save you hours of manual work
