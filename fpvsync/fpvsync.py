@@ -1121,13 +1121,13 @@ def sync_clips(fps, clips, dvr_re, act_re, lead=1, prior_window=30.0, only_selec
                 groups.append([c])
     groups = [g for g in groups if picked(g)]
     log(f"{len(groups)} DVR flight(s), {len(act)} HD clip(s), {fps:.3f} fps")
-    sticks = [c for c in video if is_stick(c["path"])]
+    sticks = [c for c in video if is_stick(c["path"]) or is_ground(c["path"])]
     if only_selected:                   # a stickcam clip is picked when it, or the HD clip under it, is
         sticks = [c for c in sticks if c.get("selected") or any(
             a.get("selected") and min(c["end"], a["end"]) > max(c["start"], a["start"]) for a in act)]
     if EVENT:
         EVENT("files", [{"p": g[0]["path"], "r": "dvr", "id": g[0]["id"]} for g in groups] +
-              [{"p": c["path"], "r": "stick", "id": c["id"]} for c in sticks])
+              [{"p": c["path"], "r": "gc" if is_ground(c["path"]) else "stick", "id": c["id"]} for c in sticks])
     prewarm_flights(groups, act, fd, prior_window)
 
     rows = []
@@ -1319,7 +1319,8 @@ def sync_clips(fps, clips, dvr_re, act_re, lead=1, prior_window=30.0, only_selec
             if stop_requested():
                 break
             creep_to(creep["f1"], f"Stickcam {base(st_)}: listening")
-            row = {"id": st_["id"], "dvr": base(st_), "kind": "stick", "status": None, "path": st_["path"]}
+            row = {"id": st_["id"], "dvr": base(st_), "kind": "ground" if is_ground(st_["path"]) else "stick",
+                   "cam": sound_cam(st_["path"]), "status": None, "path": st_["path"]}
             rows.append(row)
             srow_of[id(st_)] = row
             if is_skipped(st_["path"]):
@@ -1332,18 +1333,23 @@ def sync_clips(fps, clips, dvr_re, act_re, lead=1, prior_window=30.0, only_selec
                 row["status"] = "skipped"; row["why"] = "no HD clip under it"
                 ev(st_["path"], "arm", "bad", "no HD clip under it")
                 continue
-            a = max(under, key=lambda a: min(st_["end"], a["end"]) - max(st_["start"], a["start"]))
-            if not (os.path.exists(st_["path"]) and os.path.exists(a["path"])):
+            # the HD clip it overlaps most first; a long clip (a camera left rolling) may sit over several
+            under.sort(key=lambda a: -(min(st_["end"], a["end"]) - max(st_["start"], a["start"])))
+            under = [a for a in under if os.path.exists(a["path"])]
+            if not under or not os.path.exists(st_["path"]):
                 row["status"] = "skipped"; row["why"] = "file not found"
                 continue
-            ev(st_["path"], "arm", "run", f"listening with {base(a)}")
-            h = sound_print(a["path"], STICK_HD_LISTEN)
-            r = None
+            a, r = under[0], None
             for dur in (STICK_LISTEN, None):
-                r = sound_offset(h, sound_print(st_["path"], dur))
-                if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
+                for a_ in under:
+                    ev(st_["path"], "arm", "run", f"listening with {base(a_)}")
+                    r = sound_offset(sound_print(a_["path"], STICK_HD_LISTEN), sound_print(st_["path"], dur))
+                    if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
+                        a = a_
+                        break
+                    r = None
+                if r:
                     break
-                r = None
             if not r:
                 row["status"] = "skipped"
                 row["why"] = f"its sound doesn't match the start of {base(a)}"
@@ -1354,7 +1360,7 @@ def sync_clips(fps, clips, dvr_re, act_re, lead=1, prior_window=30.0, only_selec
             delta = new_start - st_["start"]
             linked = st_.get("linked") or [x["id"] for x in clips if x["kind"] == "audio" and x.get("path") == st_["path"]
                                            and (x["start"], x["end"]) == (st_["start"], st_["end"])]
-            row.update(action=base(a), detail=f"stickcam · sound → {base(a)}", move_frames=delta,
+            row.update(action=base(a), detail=f"{cam_word(sound_cam(st_['path']))} · sound → {base(a)}", move_frames=delta,
                        movers=list(dict.fromkeys([st_["id"]] + [i for i in linked if i in by_id and i != st_["id"]])),
                        status="in sync" if delta == 0 else "move")
             ev(st_["path"], "arm", "ok", f"sound → {base(a)}", other=a["path"])
@@ -3745,27 +3751,97 @@ def sound_offset(hd, stick, min_overlap=10.0):
     return lags[k] / 100.0, z, float(sc[k] / second) if second > 0 else 99.0
 
 
-def match_stickcams(stick_chains, hd_chains, log=print):
-    """Each stickcam recording paired with at most one HD recording (and the other way round), by
-    sound. Returns ([{"stick": chain, "action": chain, "lag": s, "z": .., "ratio": ..}], unmatched sticks)."""
+STICK_MORE_S = 60.0          # a clip running on this long after the last HD recording it lined up with may hold
+                             # another flight: its whole sound is read (a stickcam or a tripod cam left rolling)
+OVERLAP_TOL = 1.0            # s two recordings of one camera may seem to overlap (sound timing) and still both stand
+
+
+def sound_chains(paths):
+    """Split recordings joined, camera by camera (two cameras' files never join)."""
+    by = {}
+    for p in paths:
+        by.setdefault(sound_cam(p), []).append(p)
+    return [ch for cam in sorted(by) for ch in chain_files(by[cam], 3)]
+
+
+def is_ground(path):
+    return str(ROLES.get(path, "")).startswith("gc")
+
+
+def sound_cam(path):
+    """The camera a sound-synced clip belongs to: "stick", or "gc1", "gc2"... (ground cams)."""
+    return ROLES.get(path) or "stick"
+
+
+def cam_word(cam):
+    return "stickcam" if cam == "stick" else f"ground cam {cam[2:]}" if cam.startswith("gc") else cam
+
+
+def chain_len_s(ch):
+    return sum(media_info(p)[0] for p in ch)
+
+
+def chain_print(ch, dur=None):
+    """Sound print of a recording: its first file's first `dur` s, or (dur None) every file of it end to end."""
+    if dur or len(ch) == 1:
+        return sound_print(ch[0], dur)
+    parts = []
+    for p in ch:
+        s = sound_print(p, None)
+        n = int(round(media_info(p)[0] * 100))           # 10 ms steps: keep each file at its own length
+        parts.append(np.pad(s, (0, max(0, n - len(s))))[:n] if n else s)
+    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
+
+def _overlaps(a, b, tol=OVERLAP_TOL):
+    return min(a[1], b[1]) - max(a[0], b[0]) > tol
+
+
+def match_stickcams(stick_chains, hd_chains, log=print, anchors=(), what="Stickcam"):
+    """Sound-synced clips (stickcam, ground cams) lined up with the HD recordings by sound. A clip may cover
+    several flights (a camera left rolling) and an HD recording may get several clips (other cameras, or the
+    same camera started twice), as long as nothing overlaps itself in time. anchors: clips already lined up
+    ([{"stick": chain, "action": hd chain, "lag": s}]) whose sound a ground cam can line up on too (a stickcam
+    hears the pilot through the whole flight). Returns ([{"stick": chain, "action": chain, "lag": s, "z": ..,
+    "ratio": .., "clock": bool, "cam": "stick" | "gcN"}], clips with no match)."""
     if not stick_chains or not hd_chains:
         return [], list(stick_chains)
-    log(f"Stickcam: comparing the sound of {len(stick_chains)} stickcam and {len(hd_chains)} HD recordings")
-    H = [sound_print(ch[0], STICK_HD_LISTEN) for ch in hd_chains]
-    cands, weak, later = [], [], []
+    log(f"{what}: comparing the sound of {len(stick_chains)} {what.lower()} and {len(hd_chains)} HD recordings")
+    H = [chain_print(ch, STICK_HD_LISTEN) for ch in hd_chains]
+    hlen = [chain_len_s(ch) for ch in hd_chains]
+    clen = [chain_len_s(ch) for ch in stick_chains]
+    anchors = [a for a in anchors if a["action"] in hd_chains]
+    jof = {id(ch): j for j, ch in enumerate(hd_chains)}
+    cands, weak, read_all = [], [], set()
 
-    def score(i, S):
+    def score(i, S, whole_anchors=False):
         mine, low = [], []
-        for j, h in enumerate(H):
+        refs = [(j, h, 0.0, False) for j, h in enumerate(H)]
+        for a in anchors:                           # ground cam time = stick time + lag2 = HD time + lag + lag2
+            refs.append((jof[id(a["action"])], chain_print(a["stick"], None if whole_anchors else STICK_LISTEN),
+                         a["lag"], True))
+        for j, h, add, via_stick in refs:
             r = sound_offset(h, S)
-            if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
+            if not r:
+                continue
+            r = (r[0] + add,) + tuple(r[1:])
+            if via_stick and not (r[1] >= STICK_CLOCK_SURE_Z and r[2] >= STICK_CLOCK_SURE_RATIO):
+                continue                            # through a stickcam: both hear the pilot, so sure matches only
+            if r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
                 mine.append((r[1] * min(r[2], 3.0), i, j, r))
-            elif r and r[1] >= STICK_WEAK_Z and r[2] >= STICK_WEAK_RATIO:
+            elif r[1] >= STICK_WEAK_Z and r[2] >= STICK_WEAK_RATIO:
                 low.append((r[1] * min(r[2], 3.0), i, j, r))         # only if a proven clock agrees
         return mine, low
+
+    def tail_left(i, mine):                        # s of clip i after the HD recordings it lined up with
+        if not mine:
+            return clen[i]
+        return clen[i] - max(r[0] + hlen[j] for _, _, j, r in mine)
+
     for sc in stick_chains:
         for p_ in sc[1:]:
             ev(p_, "arm", "ok", f"continues {os.path.basename(sc[0])}", done="part", other=sc[0])
+    later = []
     for i, sc in enumerate(stick_chains):
         if stop_requested():
             for sc_ in stick_chains[i:]:
@@ -3776,43 +3852,78 @@ def match_stickcams(stick_chains, hd_chains, log=print):
             SKIPPED_SEEN.add(sc[0])
             ev(sc[0], done="skipped")
             continue
-        progress(0.95 + 0.04 * i / len(stick_chains), f"Matching the stickcam's sound · {os.path.basename(sc[0])}")
+        progress(0.95 + 0.04 * i / len(stick_chains), f"Matching the {what.lower()}'s sound · {os.path.basename(sc[0])}")
         ev(sc[0], "arm", "run", "listening")
-        S = sound_print(sc[0], STICK_LISTEN)       # its first minute (the claps are before takeoff)
+        S = chain_print(sc, STICK_LISTEN)          # its first minute (the claps are before takeoff)
         mine, low = score(i, S)
         cands += mine
         weak += low
-        if not mine and len(S) >= STICK_LISTEN * 100 - 50:
-            later.append(i)                        # longer than that, nothing yet: maybe the whole clip
+        if len(S) >= STICK_LISTEN * 100 - 50 and tail_left(i, mine) > STICK_MORE_S:
+            later.append(i)                        # longer than that and more to hear: maybe more in the whole clip
     if later and not stop_requested():
         _, covered, _ = stick_clock_model(stick_chains, hd_chains, cands)
         for i in later:
             if stop_requested():
                 break
-            if covered(i) is False:                # a proven clock: no HD recording was running then
+            had = any(c[1] == i for c in cands)
+            if not had and covered(i) is False:    # a proven clock: no HD recording was running then
                 ev(stick_chains[i][0], "arm", "bad", "no HD at that time")
                 log(f"{os.path.basename(stick_chains[i][0])}: no HD recording at that time (clock): not read further")
                 continue
-            S = sound_print(stick_chains[i][0], None)
-            mine, low = score(i, S)
+            ev(stick_chains[i][0], "arm", "run", "listening to all of it")
+            read_all.add(i)
+            mine, low = score(i, chain_print(stick_chains[i], None))
+            cands = [c for c in cands if c[1] != i] + mine         # the whole clip's scores replace the first minute's
+            weak = [c for c in weak if c[1] != i] + low
+    # a ground cam still alone: the stickcam's whole sound (it hears the pilot through the whole flight)
+    if anchors and not stop_requested():
+        alone = [i for i in range(len(stick_chains)) if not any(c[1] == i for c in cands)
+                 and stick_chains[i][0] not in UNREAD and stick_chains[i][0] not in SKIPPED_SEEN]
+        for i in alone:
+            if stop_requested():
+                break
+            ev(stick_chains[i][0], "arm", "run", "listening with the stickcam")
+            mine, low = score(i, chain_print(stick_chains[i], None if i in read_all else STICK_LISTEN), True)
             cands += mine
             weak += low
     cands = stick_clock(stick_chains, hd_chains, cands, weak, log)
-    pairs, used_s, used_h = [], set(), set()
-    for _, i, j, (lag, z, ratio), *clk in sorted(cands, key=lambda c: -c[0]):
-        if i in used_s or j in used_h:
+    sure = lambda r: r[1] >= STICK_CLOCK_SURE_Z and r[2] >= STICK_CLOCK_SURE_RATIO
+    pairs, of_clip, of_hd = [], {}, {}
+    for _, i, j, r, *clk in sorted(cands, key=lambda c: -c[0]):
+        lag, z, ratio = r[:3]
+        clock = bool(clk and clk[0])
+        cam = sound_cam(stick_chains[i][0])
+        mine, others = of_clip.get(i, []), of_hd.get((j, cam), [])
+        if any(p["j"] == j for p in mine):
+            continue                               # (the same pair found through a stickcam too)
+        hd_in_clip = (lag, lag + hlen[j])          # stick time = HD time + lag
+        clip_in_hd = (-lag, -lag + clen[i])
+        if (mine or others) and not (sure(r) or clock):
+            continue                               # a second flight in one clip (or clip on one flight): sure only
+        if any(_overlaps(hd_in_clip, p["hd_in_clip"]) for p in mine):
             continue
-        used_s.add(i)
-        used_h.add(j)
-        pairs.append({"stick": stick_chains[i], "action": hd_chains[j], "lag": lag, "z": z, "ratio": ratio,
-                      "clock": bool(clk and clk[0])})
-        ev(stick_chains[i][0], "arm", "ok", f"{'sound + clock' if clk and clk[0] else 'sound'} → "
-           f"{os.path.basename(hd_chains[j][0])}", done="matched", other=hd_chains[j][0])
+        if any(_overlaps(clip_in_hd, p["clip_in_hd"]) for p in others):
+            continue
+        p = {"stick": stick_chains[i], "action": hd_chains[j], "lag": lag, "z": z, "ratio": ratio, "clock": clock,
+             "cam": cam, "j": j, "hd_in_clip": hd_in_clip, "clip_in_hd": clip_in_hd}
+        of_clip.setdefault(i, []).append(p)
+        of_hd.setdefault((j, cam), []).append(p)
+        pairs.append(p)
+    for i, ps in of_clip.items():
+        ps.sort(key=lambda p: p["lag"])
+        names = [os.path.basename(p["action"][0]) for p in ps]
+        how = "sound + clock" if any(p["clock"] for p in ps) else "sound"
+        ev(stick_chains[i][0], "arm", "ok", f"{how} → " + " + ".join(names), done="matched", other=ps[0]["action"][0])
     for i, sc in enumerate(stick_chains):
-        if i not in used_s and sc[0] not in UNREAD and sc[0] not in SKIPPED_SEEN:
+        if i not in of_clip and sc[0] not in UNREAD and sc[0] not in SKIPPED_SEEN:
             ev(sc[0], "arm", "bad", "no sound match", done="nomatch")
-    log(f"Stickcam: {len(pairs)} of {len(stick_chains)} lined up by sound")
-    return pairs, [ch for i, ch in enumerate(stick_chains) if i not in used_s]
+    multi = sum(len(ps) > 1 for ps in of_clip.values())
+    log(f"{what}: {len(of_clip)} of {len(stick_chains)} lined up by sound"
+        + (f" ({multi} covering more than one flight)" if multi else ""))
+    for p in pairs:
+        for k in ("j", "hd_in_clip", "clip_in_hd"):
+            p.pop(k, None)
+    return pairs, [ch for i, ch in enumerate(stick_chains) if i not in of_clip]
 
 
 def stick_clock_model(stick_chains, hd_chains, cands, log=None):
@@ -3906,7 +4017,7 @@ def plan_dvr_stick(fps, dvr_paths, stick_paths, other_paths, gap_s=30.0, log=pri
     there is no prop start to line it up with. Same placements / report shape as plan_layout."""
     fd = 1 / fps
     dch = chain_files(dvr_paths, SEAMLESS_S)         # only what the DVR split itself (no ARMED to tell flights apart)
-    sch = chain_files(list(stick_paths), 3)
+    sch = sound_chains(stick_paths)
     for ch in dch + sch:
         for p_ in ch[1:]:
             ev(p_, "arm", "ok", f"continues {os.path.basename(ch[0])}", done="part", other=ch[0])
@@ -3951,9 +4062,9 @@ def plan_dvr_stick(fps, dvr_paths, stick_paths, other_paths, gap_s=30.0, log=pri
                     cands.append((m[1] * min(m[2], 3.0), ch, sc, m))
         used = set()
         for _, ch, sc, (lag, z, ratio) in sorted(cands, key=lambda c: -c[0]):
-            if id(ch) in used or id(sc) in used:
-                continue
-            used.update((id(ch), id(sc)))
+            if (id(ch), sound_cam(sc[0])) in used or id(sc) in used:
+                continue                            # one clip per DVR recording and camera
+            used.update(((id(ch), sound_cam(sc[0])), id(sc)))
             pairs.append((ch, sc, lag, z))
             ev(ch[0], "mic", "ok", f"mic → {os.path.basename(sc[0])}", done="matched", other=sc[0])
             ev(sc[0], "arm", "ok", f"sound → {os.path.basename(ch[0])}", done="matched", other=ch[0])
@@ -3976,29 +4087,38 @@ def plan_dvr_stick(fps, dvr_paths, stick_paths, other_paths, gap_s=30.0, log=pri
                                "length": nframes(p), "est_start": at})
             at += nframes(p)
     order = lambda ch: (_ts(media_info(ch[0])[1]) or 0, file_number(ch[0]))
-    for ch, sc, lag, z in sorted(pairs, key=lambda x: order(x[0])):
-        srel = int(round(-lag / fd))                  # stick time = DVR time + lag
-        lo, hi = min(0, srel), max(chain_len(ch), srel + chain_len(sc))
+    by_dvr = {}
+    for ch, sc, lag, z in pairs:
+        by_dvr.setdefault(id(ch), (ch, []))[1].append((sc, lag, z))
+    cam_rank = lambda sc: (sound_cam(sc[0]) != "stick", sound_cam(sc[0]))
+    for ch, its in sorted(by_dvr.values(), key=lambda x: order(x[0])):
+        its.sort(key=lambda x: cam_rank(x[0]))
+        srels = [int(round(-lag / fd)) for _, lag, _ in its]      # stick time = DVR time + lag
+        lo = min([0] + srels)
+        hi = max([chain_len(ch)] + [r + chain_len(sc) for r, (sc, _, _) in zip(srels, its)])
         base = cursor - lo
         put(ch, 1, base)
-        put(sc, 2, base + srel)
-        report.append({"stick": os.path.basename(sc[0]), "action": os.path.basename(ch[0]), "stick_path": sc[0],
-                       "action_path": ch[0], "kind": "stick", "how": "goggles mic", "score": round(z, 1),
-                       "start": base + srel, "no_hd": True})
+        for k, (r, (sc, lag, z)) in enumerate(zip(srels, its)):
+            cam = sound_cam(sc[0])
+            put(sc, 2 + k, base + r)                  # the stickcam on V2, each ground cam above
+            report.append({"stick": os.path.basename(sc[0]), "action": os.path.basename(ch[0]), "stick_path": sc[0],
+                           "action_path": ch[0], "kind": "stick" if cam == "stick" else "ground", "cam": cam,
+                           "how": "goggles mic", "score": round(z, 1), "start": base + r, "no_hd": True})
         cursor = base + hi + gap
     for ch in sorted([c for c in dch if id(c) not in paired], key=order) + [c for c in sch if id(c) not in paired]:
         stick = ch in sch
         put(ch, 2 if stick else 1, cursor)
         report.append({("stick" if stick else "dvr"): os.path.basename(ch[0]), ("stick_path" if stick else "path"): ch[0],
-                       "kind": "stick" if stick else "DVR", "how": "no match", "start": cursor,
+                       "kind": ("ground" if is_ground(ch[0]) else "stick") if stick else "DVR", "how": "no match",
+                       "cam": sound_cam(ch[0]) if stick else None, "start": cursor,
                        "skipped": is_skipped(ch[0])} | ({"path": ch[0]} if stick else {}))
         cursor += chain_len(ch) + gap
     for p in sorted(other_paths, key=os.path.basename):
         put([p], 1, cursor)
         report.append({"action": os.path.basename(p), "path": p, "how": "no match", "kind": "other", "start": cursor})
         cursor += nframes(p) + gap
-    log(f"{len(pairs)} stickcam clip(s) lined up with their DVR by the goggles' mic; "
-        f"{len(dch) + len(sch) - 2 * len(pairs)} left in recording order")
+    log(f"{len(pairs)} stickcam / ground cam clip(s) lined up with their DVR by the goggles' mic; "
+        f"{len(dch) - len(by_dvr) + len(sch) - len(pairs)} left in recording order")
     return placements, report
 
 
@@ -4036,7 +4156,12 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
             pairs, lone_d, lone_a = [], [], hd_recordings(act_paths, log, T)   # footage isn't listened to
         hd_chains = [c for c in {id(c): c for c in [p["action"] for p in pairs] + list(lone_a)}.values()
                      if not skip_now(c[0])]          # a skipped HD clip gets no stickcam either
-        sticks, lone_s = match_stickcams(chain_files(list(stick_paths), 3), hd_chains, log) if stick_paths else ([], [])
+        st_p = [p for p in stick_paths if not is_ground(p)]
+        gc_p = [p for p in stick_paths if is_ground(p)]
+        sticks, lone_s = match_stickcams(sound_chains(st_p), hd_chains, log) if st_p else ([], [])
+        grounds, lone_g = (match_stickcams(sound_chains(gc_p), hd_chains, log, anchors=sticks, what="Ground cam")
+                           if gc_p else ([], []))
+        lone_s = lone_s + lone_g
         back = [x for x in SKIPPED_SEEN if not is_skipped(x)]       # un-skipped while it ran: again, with them
         armed_lone = [c for c in lone_d if (peek_cache(ARMED, c[0]) or NONE) != NONE]
         if NODVR and armed_lone and not second and not stop_requested():
@@ -4052,17 +4177,21 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
         log(f"Processing again: {', '.join(os.path.basename(x) for x in back)}")
         SKIPPED_SEEN.difference_update(back)
         T = {}
-    stick_of = {id(sp["action"]): sp for sp in sticks}
+    links = sticks + grounds                     # each sound-synced clip and the HD recording(s) it lined up with
+    links_of = {}
+    for L in links:
+        links_of.setdefault(id(L["action"]), []).append(L)
     with_dvr = {id(p["action"]) for p in pairs}
-    for sp in sticks:                            # the HD clip's row: its stickcam is a match too
-        hd, st_name = sp["action"][0], os.path.basename(sp["stick"][0])
-        if id(sp["action"]) in with_dvr:
-            ev(hd, "stick", "ok", f"← {st_name}", other=sp["stick"][0])
-        else:                                    # no DVR, but a stickcam: not "no match" any more
-            ev(hd, "match" if dvr_paths else "arm", "ok", f"← {st_name}", done="matched", other=sp["stick"][0])
-    if not dvr_paths:                            # HD + stickcam only: the HD clips no stickcam matched
+    for hd_id, Ls in links_of.items():           # the HD clip's row: what lined up with it is a match too
+        for k, L in enumerate(Ls):
+            hd, st_name = L["action"][0], os.path.basename(L["stick"][0])
+            if hd_id in with_dvr or k:
+                ev(hd, L["cam"], "ok", f"← {st_name}", other=L["stick"][0])
+            else:                                # no DVR, but a stickcam / ground cam: not "no match" any more
+                ev(hd, "match" if dvr_paths else "arm", "ok", f"← {st_name}", done="matched", other=L["stick"][0])
+    if not dvr_paths:                            # HD + stickcam only: the HD clips nothing lined up with
         for ch in lone_a:
-            if id(ch) not in stick_of and ch[0] not in SKIPPED_SEEN and ch[0] not in UNREAD:
+            if id(ch) not in links_of and ch[0] not in SKIPPED_SEEN and ch[0] not in UNREAD:
                 ev(ch[0], "arm", "", "no stickcam", done="alone")    # the base footage: nothing failed
     nframes = lambda p: int(math.ceil(media_info(p)[0] * fps))
     chain_len = lambda ch: sum(nframes(p) for p in ch)
@@ -4085,9 +4214,49 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
         else:
             groups.append({"action": p["action"], "pairs": [p]})
     when = lambda c: T.get(id(c), float("inf"))
-    groups += [{"action": c, "pairs": []} for c in lone_a if id(c) in stick_of]     # HD + stickcam, no DVR
-    blocks = [(when(g["action"]), 0, g) for g in groups] + \
-             [(when(c), 1, (c, 1, "HD")) for c in lone_a if id(c) not in stick_of] + \
+    groups += [{"action": c, "pairs": []} for c in lone_a if id(c) in links_of]      # HD + stickcam, no DVR
+    unit_of = {id(g["action"]): g for g in groups}
+    # one clip lined up with several HD recordings (a camera left rolling) holds them at their real distance:
+    # they become one block, the gaps between those flights as they were, so the clip runs under all of them
+    by_clip = {}
+    for L in links:
+        by_clip.setdefault(id(L["stick"]), []).append(L)
+    block_of, pos, blocks_ = {}, {}, []          # unit -> block index; unit -> start (s) inside its block
+    for g in groups:
+        if id(g) in block_of:
+            continue
+        b = len(blocks_)
+        blocks_.append([g])
+        block_of[id(g)], pos[id(g)] = b, 0.0
+        todo = [g]
+        while todo:
+            u = todo.pop()
+            for L in list(links_of.get(id(u["action"]), [])):
+                for L2 in list(by_clip.get(id(L["stick"]), [])):
+                    v = unit_of.get(id(L2["action"]))
+                    if v is None or v is u:
+                        continue
+                    at = pos[id(u)] + L2["lag"] - L["lag"]           # clip time = HD time + lag
+                    if id(v) in block_of:
+                        if block_of[id(v)] == b and abs(pos[id(v)] - at) <= OVERLAP_TOL:
+                            continue
+                        drop = True                  # placed elsewhere / disagrees: this clip keeps its first flight
+                    else:
+                        span = (at, at + chain_len_s(v["action"]))
+                        drop = any(_overlaps(span, (pos[id(w)], pos[id(w)] + chain_len_s(w["action"])))
+                                   for w in blocks_[b])
+                    if drop:
+                        log(f"{os.path.basename(L2['stick'][0])}: its sound also lines up with "
+                            f"{os.path.basename(L2['action'][0])}, but that doesn't fit with its other flights: left out")
+                        by_clip[id(L["stick"])].remove(L2)
+                        links_of[id(L2["action"])].remove(L2)
+                        links.remove(L2)
+                        continue
+                    block_of[id(v)], pos[id(v)] = b, at
+                    blocks_[b].append(v)
+                    todo.append(v)
+    blocks = [(min(when(u["action"]) for u in bl), 0, bl) for bl in blocks_] + \
+             [(when(c), 1, (c, 1, "HD")) for c in lone_a if id(c) not in links_of] + \
              [(when(c), 1, (c, 2, "DVR")) for c in lone_d]
     blocks.sort(key=lambda b: b[:2])
 
@@ -4099,43 +4268,74 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
                        "unread": chain[0] in UNREAD, "skipped": is_skipped(chain[0])})
         cursor += chain_len(chain) + gap
 
-    for _, lone_block, g in blocks:
+    cam_order = lambda cam: (cam != "stick", int(cam[2:]) if cam[2:].isdigit() else 0)
+    for _, lone_block, bl in blocks:
         if lone_block:
-            put_lone(*g)
+            put_lone(*bl)
             continue
-        rel = []                                 # DVR start relative to the HD start
-        for p in g["pairs"]:
-            if p.get("aligned"):                 # DVR time t_arm shows the same moment as HD t_prop
-                rel.append(round((p["t_prop"] - p["t_arm"]) / fd))
-                continue
-            sound = math.floor(p["t_prop"] / fd + 1e-9)
-            rel.append(sound - dvr_lead(p["dvr"][0], lead) - math.ceil(p["t_arm"] / fd - 1e-9))
-        lo = min([0] + rel)
-        hi = max([chain_len(g["action"])] + [r + chain_len(p["dvr"]) for r, p in zip(rel, g["pairs"])])
-        sp = stick_of.get(id(g["action"]))
-        if sp:                                   # stick time = HD time + lag: it starts lag s before the HD
-            srel = int(round(-sp["lag"] / fd))
-            lo, hi = min(lo, srel), max(hi, srel + chain_len(sp["stick"]))
+        bl = sorted(bl, key=lambda u: pos[id(u)])
+        items = []                               # (kind, chain, start frames from the block's first HD, report row)
+        for u in bl:
+            ub = int(round(pos[id(u)] / fd))
+            items.append(("hd", u["action"], ub, None))
+            for p in u["pairs"]:
+                if p.get("aligned"):             # DVR time t_arm shows the same moment as HD t_prop
+                    r = round((p["t_prop"] - p["t_arm"]) / fd)
+                else:
+                    sound = math.floor(p["t_prop"] / fd + 1e-9)
+                    r = sound - dvr_lead(p["dvr"][0], lead) - math.ceil(p["t_arm"] / fd - 1e-9)
+                items.append(("dvr", p["dvr"], ub + r,
+                              {"dvr": os.path.basename(p["dvr"][0]), "action": os.path.basename(u["action"][0]),
+                               "dvr_path": p["dvr"][0], "action_path": u["action"][0],
+                               "split": len(p["dvr"]) + len(u["action"]) - 2, "score": p["score"], "how": p["how"]}))
+        seen = {}
+        for u in bl:                             # each clip once, where its first flight in the block puts it
+            for L in links_of.get(id(u["action"]), []):
+                row = {"stick": os.path.basename(L["stick"][0]), "action": os.path.basename(u["action"][0]),
+                       "stick_path": L["stick"][0], "action_path": u["action"][0],
+                       "kind": "stick" if L["cam"] == "stick" else "ground", "cam": L["cam"],
+                       "how": "sound", "score": round(L["z"], 1)}
+                if id(L["stick"]) in seen:
+                    seen[id(L["stick"])][3].setdefault("more", []).append(row)
+                    continue
+                st = int(round(pos[id(u)] / fd)) + int(round(-L["lag"] / fd))   # it starts lag s before that HD
+                seen[id(L["stick"])] = (L["cam"], L["stick"], st, row)
+        items += list(seen.values())
+        lo = min(s for _, _, s, _ in items)
+        hi = max(s + chain_len(ch) for _, ch, s, _ in items)
         base = cursor - lo
-        put(g["action"], 1, base)
-        last_end = {}
-        for r, p in zip(rel, g["pairs"]):
-            track = 2 if last_end.get(2, -1) <= base + r else 3
-            put(p["dvr"], track, base + r)
-            last_end[track] = base + r + chain_len(p["dvr"])
-            report.append({"dvr": os.path.basename(p["dvr"][0]), "action": os.path.basename(g["action"][0]),
-                           "dvr_path": p["dvr"][0], "action_path": g["action"][0],
-                           "split": len(p["dvr"]) + len(g["action"]) - 2, "score": p["score"], "how": p["how"],
-                           "start": base + r})
-        if sp:                                   # above the DVR(s)
-            put(sp["stick"], max([3] + [t + 1 for t in last_end]), base + srel)
-            report.append({"stick": os.path.basename(sp["stick"][0]), "action": os.path.basename(g["action"][0]),
-                           "stick_path": sp["stick"][0], "action_path": g["action"][0], "kind": "stick",
-                           "how": "sound", "score": round(sp["z"], 1), "start": base + srel})
+        ends = {}                                # track -> where its last clip ends
+
+        def lay(ch, start, first_track):
+            t = first_track
+            while ends.get(t, -1) > start:
+                t += 1
+            put(ch, t, start)
+            ends[t] = start + chain_len(ch)
+            return t
+        for kind, ch, s, row in items:
+            if kind == "hd":
+                lay(ch, base + s, 1)
+        dvr_top = 0
+        for kind, ch, s, row in sorted((i for i in items if i[0] == "dvr"), key=lambda i: i[2]):
+            dvr_top = max(dvr_top, lay(ch, base + s, 2))
+            report.append(dict(row, start=base + s))
+        first = max(3, dvr_top + 1)              # stickcam above the DVR(s), then each ground cam above that
+        for cam in sorted({i[0] for i in items if i[0] not in ("hd", "dvr")}, key=cam_order):
+            top = first
+            for kind, ch, s, row in sorted((i for i in items if i[0] == cam), key=lambda i: i[2]):
+                top = max(top, lay(ch, base + s, first))
+                mores = row.pop("more", [])
+                report.append(dict(row, start=base + s))
+                for more in mores:   # the other flights it runs under: the same clip, not placed twice
+                    report.append(dict(more, start=base + s, also=True))
+            first = top + 1
         cursor = base + hi + gap
-    for ch in lone_s:                            # stickcam clips no HD recording's sound matched
+    for ch in lone_s:                            # stickcam / ground cam clips no HD recording's sound matched
+        cam = sound_cam(ch[0])
         put(ch, 1, cursor)
-        report.append({"stick": os.path.basename(ch[0]), "stick_path": ch[0], "kind": "stick", "how": "no match",
+        report.append({"stick": os.path.basename(ch[0]), "stick_path": ch[0],
+                       "kind": "stick" if cam == "stick" else "ground", "cam": cam, "how": "no match",
                        "start": cursor, "skipped": is_skipped(ch[0])})
         cursor += chain_len(ch) + gap
     for p in sorted(other_paths, key=os.path.basename):
@@ -4264,11 +4464,13 @@ def process_job(job_path, out_path):
                 paths = [p for p in paths if p not in gone]
             dv = [p for p in paths if is_dvr(p, dvr_re)]
             st = [p for p in paths if is_stick(p)]
+            gc = [p for p in paths if is_ground(p)]
             ac = [p for p in paths if is_hd(p, dvr_re, act_re)]
-            ot = [p for p in paths if p not in dv and p not in ac and p not in st] + gone
-            EVENT("files", [{"p": p, "r": r} for r, ps in (("dvr", dv), ("hd", ac), ("stick", st)) for p in ps])
+            ot = [p for p in paths if p not in dv and p not in ac and p not in st and p not in gc] + gone
+            EVENT("files", [{"p": p, "r": r} for r, ps in (("dvr", dv), ("hd", ac), ("stick", st), ("gc", gc))
+                            for p in ps])
             placements, report = plan_layout(job["fps"], dv, ac, ot, job.get("gap", 30.0),
-                                             job.get("lead", 1), log, stick_paths=st)
+                                             job.get("lead", 1), log, stick_paths=st + gc)
             res = {"placements": placements, "report": report, "log": lines, "stopped": stop_requested(),
                    "no_mic": sorted(NO_MIC)}
         else:

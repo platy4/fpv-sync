@@ -27,6 +27,10 @@
   .brand svg { width:28px; height:auto; flex:none; }
   .brand .name { font-weight:600; font-size:13px; color:var(--bright); }
   .brand .ver { margin-left:auto; color:var(--muted); font-size:11px; }
+  /* help: opens the GitHub page (the README is the documentation) */
+  button.helpbtn { flex:none; width:26px; height:22px; padding:0; justify-content:center; color:#a8a8a8; }
+  button.helpbtn svg { width:14px; height:14px; color:inherit; }
+  button.helpbtn:hover { color:#fff; background:#333; border-color:#555; }
   .btns { display:flex; flex-direction:column; gap:4px; }
   button { display:flex; align-items:center; gap:8px; width:100%; height:28px; padding:0 10px;
            border:1px solid var(--btn-line); border-radius:3px; background:var(--btn); color:#d0d0d0;
@@ -78,11 +82,23 @@
   .cam .why { display:block; color:var(--muted); font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cam .why i { color:#b49a5a; font-style:normal; }
   .cam .why svg { width:11px; height:11px; vertical-align:-1px; margin-right:4px; }
-  select.role { flex:0 0 96px; height:22px; border:1px solid #3c3c3c; border-left-width:3px; border-radius:3px;
-                background:#2a2a2a; color:#e6e6e6; font:11px "Segoe UI", sans-serif; padding:0 4px; }
-  select.role.dvr { border-left-color:#d9a640; } select.role.hd { border-left-color:#2680eb; }
-  select.role.stick { border-left-color:#9b6ad6; } select.role.leave { border-left-color:#555; color:#999; }
-  select.role.none { border-color:#7a6a3a; border-left-color:#d9a640; color:#d9c38a; }
+  button.role { flex:0 0 108px; height:22px; border:1px solid #3c3c3c; border-left-width:3px; border-radius:3px; background:#2a2a2a;
+                color:#e6e6e6; font:11px "Segoe UI", sans-serif; padding:0 4px 0 7px; display:flex; align-items:center; gap:4px;
+                text-align:left; cursor:pointer; }
+  button.role span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  button.role svg { flex:0 0 12px; width:12px; height:12px; color:#bbb; }
+  button.role:hover:not(:disabled), button.role.open { background:#323232; }
+  button.role:disabled { opacity:.55; cursor:default; }
+  button.role.dvr { border-left-color:#d9a640; } button.role.hd { border-left-color:#2680eb; }
+  button.role.stick { border-left-color:#9b6ad6; } button.role.gc { border-left-color:#2fb38a; }
+  button.role.leave { border-left-color:#555; color:#999; }
+  button.role.none { border-color:#7a6a3a; border-left-color:#d9a640; color:#d9c38a; }
+  .rmenu { position:fixed; z-index:200; background:#1d1d1d; border:1px solid #4a4a4a; border-radius:4px; padding:4px 0;
+           box-shadow:0 3px 10px rgba(0,0,0,.5); font:11px "Segoe UI", sans-serif; }   /* the same size as the button */
+  .rmenu a { display:block; user-select:none; padding:4px 7px; color:#ddd; white-space:nowrap; cursor:pointer; }
+  .rmenu a.hot { background:#2680eb; color:#fff; }     /* follows the mouse / arrow keys, like a native list */
+  .rmenu a.on { }                                     /* the current one: lit (hot) when the menu opens */
+  .rmenu .sep { display:block; border-top:1px solid #363636; margin:4px 0; }
   .camnote { color:var(--muted); font-size:10.5px; margin:7px 0 8px; }
   #camwhy { color:#d9c38a; font-size:11px; margin-top:6px; }
   /* why Start is blocked (or a heads-up): icon + text; the control to fix is outlined */
@@ -106,11 +122,12 @@
   .phead label input { width:14px; height:14px; accent-color:#2680eb; margin:0; }
   .phead .ptitle { color:var(--bright); font-size:11.5px; margin-right:auto; white-space:nowrap; }
   .pipbox.off .phead .pre { display:none; }
-  .pipbox.plain .phead { padding:0 0 8px; }
   .phead .pre { margin:0; flex-wrap:nowrap; min-width:0; }
   .phead .pre select { width:190px; flex:0 1 auto; min-width:110px; }
   .pre button.pb.pri { border-color:var(--accent); background:var(--accent-bg); color:#fff; }
   .pre button.pb.more { width:26px; padding:0; justify-content:center; font-size:14px; letter-spacing:1px; }
+  .pre button.pb.rev { width:26px; padding:0; justify-content:center; }
+  .pre button.pb.rev svg { width:13px; height:13px; }
   .pmenu { position:absolute; right:10px; top:36px; z-index:20; min-width:160px; background:#2a2a2a; border:1px solid #4a4a4a;
            border-radius:4px; box-shadow:0 6px 18px rgba(0,0,0,.6); padding:4px 0; font-size:11.5px; }
   .pmenu a { display:block; padding:5px 12px; color:#d8d8d8; cursor:pointer; white-space:nowrap; }
@@ -119,16 +136,16 @@
   .pmenu .sep { display:block; border-top:1px solid #3c3c3c; margin:4px 0; }
   .pipbox .body { padding:0 10px 10px; }
   .pipbox.off .body { display:none; }
-  .pipbox.plain { border:none; background:none; }
+  /* folded: the header alone (its own frame), a 9:16-preset warning under it */
   .pipbox.folded { border:none; background:none; }
-  .pipbox.folded .pfold { margin-top:0; }
+  .pipbox.folded .phead { border:1px solid var(--line); border-radius:4px; background:#191919; }
+  .pipbox.folded .pipwarn { margin:6px 0 0 2px; }
   .pipbox.offopen .body { opacity:.55; }
   .pipbox.offopen .body:hover { opacity:.8; }
-  .pipbox.plain .body { padding:0; }
   .pipgrid { display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
   .piprows { flex:1 1 450px; min-width:0; display:flex; flex-direction:column; gap:6px; }
   .crow { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:#1c1c1c; font-size:11px; }
-  .crow .who { flex:0 0 74px; color:var(--bright); display:flex; align-items:center; gap:6px; }
+  .crow .who { flex:0 0 auto; min-width:66px; white-space:nowrap; color:var(--bright); display:flex; align-items:center; gap:6px; }
   .crow input { width:58px; height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a; color:#e6e6e6;
                 font:11px "Segoe UI", sans-serif; padding:0 4px; text-align:right; }
   .crow .dim { color:var(--muted); white-space:nowrap; }
@@ -148,8 +165,8 @@
      controls under that camera only */
   .crow.lay { flex-direction:column; align-items:stretch; gap:0; padding:0; overflow:hidden; }
   .crow.lay.open { border-color:#2f3d52; }
-  .crow .l1 { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; padding:5px 8px; min-width:0; }
-  .crow button.crbtn { margin-left:auto; width:auto; height:22px; padding:0 8px; gap:5px; flex:none; font-size:10.5px;
+  .crow .l1 { display:flex; align-items:center; flex-wrap:wrap; gap:5px 6px; padding:5px 8px; min-width:0; }
+  .crow button.crbtn { margin-left:auto; width:26px; height:22px; padding:0; gap:0; justify-content:center; flex:none; font-size:10.5px;
                        border-color:#333; background:#202020; color:#8a8a8a; }
   .crow button.crbtn svg { flex:0 0 12px; width:12px; height:12px; color:inherit; }
   .crow button.crbtn:hover { border-color:#555; color:#c0c0c0; }
@@ -158,11 +175,22 @@
   .crow .hint + .crbtn { margin-left:6px; }
   .pcol { flex:0 0 auto; margin:0 auto; }   /* under the rows when the panel is narrow: centred */
   .pcol .pipnote { text-align:center; margin-top:4px; font-size:10px; color:#7f93aa; }
-  .crow select.mode { width:98px; flex:none; height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a;
-                      color:#e6e6e6; font:11px "Segoe UI", sans-serif; padding:0 4px; }
+  .crow label.keep { display:inline-flex; align-items:center; gap:5px; flex:none; white-space:nowrap; color:#cfcfcf; font-size:11px; cursor:pointer; }
+  .crow label.keep input { width:auto; height:auto; margin:0; padding:0; }
+  .crow button.mode { width:82px; flex:none; height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a;
+                      color:#e6e6e6; font:11px "Segoe UI", sans-serif; padding:0 4px 0 7px; display:flex; align-items:center;
+                      gap:4px; text-align:left; cursor:pointer; }
+  .crow button.mode span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .crow button.mode svg { flex:0 0 12px; width:12px; height:12px; color:#bbb; }
+  .crow button.mode:hover:not(:disabled), .crow button.mode.open { background:#323232; }
+  .crow button.mode:disabled { opacity:.55; cursor:default; }
+  .crow button.mode.un { color:#999; }
   .crow .num { display:flex; align-items:center; gap:3px; height:22px; border:1px solid #3c3c3c; border-radius:3px;
                background:#222; padding:0 6px 0 0; box-sizing:border-box; flex:none; }
-  .crow .num input.w { width:40px; height:20px; border:none; background:none; padding:0 0 0 6px; text-align:right; }
+  .crow .num input.w { flex:1 1 0; min-width:0; width:auto; height:20px; border:none; background:none; padding:0; text-align:right; }
+  /* the width spot: the same on every row (an empty one on Fill / Fit frame), so Keep shape lines up; "150.5" fits */
+  .crow .num, .crow .wslot { flex:0 0 66px; width:66px; box-sizing:border-box; }
+  .crow .num svg.wi { flex:none; width:11px; height:11px; margin-left:6px; color:#8a8a8a; }
   .crow .num em { font-style:normal; color:var(--muted); font-size:10.5px; }
   .crow .num em:first-child { padding-left:6px; }
   .crow .num em:first-child + input.w { padding-left:2px; }
@@ -209,6 +237,19 @@
                            background:#222; color:#b8b8b8; font-size:11px; }
   #cropedit .rseg button:last-child { border-right:none; }
   #cropedit .rseg button.on { background:#1f4f86; color:#fff; }
+  /* fine tilt: the ruler under the picture (dragged sideways), thirds on the window while tilted */
+  #cropedit .dial { position:relative; height:30px; margin:6px auto 0; overflow:hidden; border-radius:3px; background:#151515;
+                    border:1px solid #2c2c2c; cursor:ew-resize; user-select:none;
+                    -webkit-mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent); }
+  #cropedit .dial.dragging { cursor:grabbing; }
+  #cropedit .dial .t { position:absolute; bottom:0; width:1px; background:#5a5a5a; pointer-events:none; }
+  #cropedit .dial .t.m { background:#8a8a8a; }
+  #cropedit .dial .n { position:absolute; top:2px; font-size:9px; color:#777; transform:translateX(-50%); pointer-events:none; }
+  #cropedit .dial .mk { position:absolute; left:50%; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--accent); pointer-events:none; }
+  #cropedit .dialv { text-align:center; margin-top:2px; font-size:11px; color:var(--bright); }
+  #cropedit .dialv small { color:var(--muted); font-size:10.5px; }
+  #cropedit .win .g { position:absolute; background:rgba(255,255,255,.3); pointer-events:none; display:none; }
+  #cropedit .stage.tilted .win .g { display:block; }
   #cropedit .sp { flex:1; }
   #cropedit button.b { width:auto; height:24px; padding:0 12px; font-size:11px; }
   #cropedit button.b.pri { border-color:var(--accent); background:var(--accent-bg); color:#fff; }
@@ -234,6 +275,7 @@
   .preview .pip .hd_ { position:absolute; width:7px; height:7px; box-sizing:border-box; background:#fff; border:1px solid #222;
                        border-radius:1px; display:none; z-index:3; }
   .preview .pip:hover .hd_, .preview .pip.dragging .hd_ { display:block; }
+  .preview .pip .hd_.h-tl, .preview .pip .hd_.h-tr, .preview .pip .hd_.h-bl, .preview .pip .hd_.h-br { z-index:2; }
   .preview .pip .hd_.h-tl { left:-2px; top:-2px; cursor:nwse-resize; } .preview .pip .hd_.h-br { right:-2px; bottom:-2px; cursor:nwse-resize; }
   .preview .pip .hd_.h-tr { right:-2px; top:-2px; cursor:nesw-resize; } .preview .pip .hd_.h-bl { left:-2px; bottom:-2px; cursor:nesw-resize; }
   .preview .pip .hd_.h-t, .preview .pip .hd_.h-b { left:50%; width:16px; height:6px; margin-left:-8px; cursor:ns-resize; }
@@ -244,6 +286,7 @@
   .preview .guide.v { top:0; bottom:0; width:1px; } .preview .guide.h { left:0; right:0; height:1px; }
   .preview .sz { position:absolute; z-index:7; font-size:9px; background:rgba(17,17,17,.85); color:#fff; padding:1px 4px;
                  border-radius:2px; white-space:nowrap; pointer-events:none; }
+  .preview .sz.on { color:#ff4fd8; }
   .preview .snap.on { width:11px; height:11px; margin:-5.5px 0 0 -5.5px; background:#b48ae6; box-shadow:0 0 0 3px rgba(180,138,230,.3); }
   .camrow { display:flex; gap:6px; align-items:center; }
   .camrow button { justify-content:center; }
@@ -320,13 +363,7 @@
   /* sound: an icon button */
   button.snd.ico { width:26px; height:24px; padding:0; justify-content:center; }
   button.snd.ico svg { width:13px; height:13px; flex:0 0 13px; }
-  /* PiP folded to one line */
-  .pfold { display:flex; align-items:center; gap:8px; margin-top:10px; padding:6px 8px 6px 10px; border:1px solid var(--line);
-           border-radius:4px; background:#1a1a1a; font-size:11px; }
-  .pfold label { display:flex; align-items:center; gap:6px; color:var(--bright); white-space:nowrap; }
-  .pfold .ps { flex:1; min-width:0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .pfold .ps b { color:#ddd; font-weight:600; }
-  .pfold button, .phead button.fold { width:auto; height:22px; padding:0 9px; font-size:11px; color:#6aa9ff; }
+  .phead button.fold { width:auto; height:22px; padding:0 9px; font-size:11px; color:#6aa9ff; }
   /* Start: a bar that stays at the bottom of the panel */
   .startbar { position:sticky; bottom:0; z-index:5; display:flex; align-items:center; gap:10px; margin-top:10px;
               padding:8px 0; background:var(--bg); border-top:1px solid var(--line); }
@@ -378,11 +415,15 @@
   .lane .st { grid-column:2 / 4; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .lane .st b { color:var(--text); font-weight:600; }
   pre:empty { display:none; }
+  /* ground cams (gc, gc1, gc2…): green */
+  .sw[class*=" gc"] { background:#2fb38a; } 
+  .lane .b i.gc { background:#2fb38a; }
+  .preview .pip[class*=" gc"] { border-color:#2fb38a; background:rgba(47,179,138,.16); color:#b8ecd9; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="brand"><svg viewBox="2 2 116 96" aria-hidden="true"><rect x="8" y="26" width="64" height="18" stroke="#e6e6e6" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><rect x="44" y="60" width="68" height="18" stroke="#e6e6e6" stroke-width="7" opacity=".7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M58 14 V96" stroke="#2680eb" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M48 4 H68 L58 15 Z" fill="#2680eb"/></svg><span class="name">FPV Sync</span><span id="ver" class="ver"></span></div>
+  <div class="brand"><svg viewBox="2 2 116 96" aria-hidden="true"><rect x="8" y="26" width="64" height="18" stroke="#e6e6e6" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><rect x="44" y="60" width="68" height="18" stroke="#e6e6e6" stroke-width="7" opacity=".7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M58 14 V96" stroke="#2680eb" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M48 4 H68 L58 15 Z" fill="#2680eb"/></svg><span class="name">FPV Sync</span><span id="ver" class="ver"></span><button id="helpbtn" class="helpbtn" title="Help &amp; docs on GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5h6a3.5 3.5 0 0 1 3.5 3.5V20a2.5 2.5 0 0 0-2.5-2.5h-7z"/><path d="M21.5 5h-6A3.5 3.5 0 0 0 12 8.5V20a2.5 2.5 0 0 1 2.5-2.5h7z"/></svg></button></div>
   <div class="btns">
     <button id="build"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M4 17h10"/><path d="M14 4l3 3-3 3M14 14l3 3-3 3"/><circle cx="20" cy="7" r="1.5"/><circle cx="20" cy="17" r="1.5"/></svg>Match &amp; Sync</button>
     <button id="sync"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>Sync</button>

@@ -183,10 +183,44 @@ function fpv_rotProp(m) {
 }
 
 // PiP for many clips in one call, the way "paste attributes" does it: the sequence is walked once, the
-// Crop effect looked up once, missing Crops added in one pass, and the values set without redrawing the
-// screen until the last one. jobs: [[id, scale, x, y, cropTop, cropRight, cropBottom, cropLeft, rotation], ...] (crop in
-// %; a clip that already has a Crop gets the new values, 0 included). Returns a JSON array of per-clip
-// results ('ok: ...' or an error), in the order given.
+// effects looked up once, missing ones added in one pass, and the values set without redrawing the screen
+// until the last one. jobs: [[id, scale, x, y, cropTop, cropRight, cropBottom, cropLeft, rotation, tilt], ...]
+// (crop in %; a clip that already has a Crop gets the new values, 0 included; rotation: Motion's quarter turns,
+// null leaves it as it is). tilt: a fine turn in degrees (a crooked stickcam). It can't be Motion's rotation:
+// Motion comes after the effects, so it would turn the cropped window too (a tilted box with empty corners).
+// It is a Transform effect placed BEFORE the Crop: the picture turns inside its own frame, then the Crop cuts a
+// straight window out of it (the panel keeps that window inside the turned picture: no empty pixels).
+// Effects can't be reordered from a script and their order can't be read (see missing() below), so a tilted
+// clip gets its Crops and Transforms removed and added again, Transform first. Returns a JSON array of per-clip results ('ok: ...' or an error), in the order given.
+var FPV_CROP_RE = /^(crop|recadrage|zuschneiden|recortar|ritaglia)$/i;
+var FPV_XFORM_RE = /^(transform|transformer|transformieren|transformar|trasforma)$/i;
+function fpv_compsOf(it, matchName, nameRe) {   // every effect of that kind on the clip (NOT in stack order)
+    var comps = it.components, out = [];          // matchName: one name or a list (Transform is AE.ADBE Geometry or Geometry2)
+    var names = typeof matchName === 'string' ? [matchName] : matchName;
+    for (var i = 0; i < comps.numItems; i++) {
+        var hit = false;
+        for (var n = 0; n < names.length; n++) if (comps[i].matchName === names[n]) hit = true;
+        if (hit || (nameRe && nameRe.test(comps[i].displayName))) out.push({ c: comps[i], i: i });
+    }
+    return out;
+}
+var FPV_XFORM_MN = ['AE.ADBE Geometry', 'AE.ADBE Geometry2'];
+function fpv_tiltProp(t) {                      // Transform's Rotation (8th: Anchor, Position, Uniform, H, W, Skew, Skew Axis, Rotation)
+    var re = /^(rotation|drehung|rotación|rotazione|rotação|回転|旋转)$/i, p = t.properties;
+    for (var i = 0; i < p.numItems; i++) if (re.test(p[i].displayName)) return p[i];
+    return p.numItems > 7 ? p[7] : null;
+}
+function fpv_qeEffect(re, names) {              // a QE video effect by (localised) name
+    var eff = null;
+    try {
+        var list = qe.project.getVideoEffectList();
+        for (var l = 0; l < list.length; l++) if (re.test(list[l])) names.unshift(list[l]);
+    } catch (e) {}
+    for (var n = 0; n < names.length && !eff; n++) {
+        try { eff = qe.project.getVideoEffectByName(names[n]); } catch (e) { eff = null; }
+    }
+    return eff;
+}
 function fpv_placeAll(jobs) {
     var seq = app.project.activeSequence;
     if (!seq) return '"error: no active sequence"';
@@ -199,34 +233,49 @@ function fpv_placeAll(jobs) {
         }
         return m;
     };
-    var cropRe = /^(crop|recadrage|zuschneiden)$/i, byId = index(), need = [];
+    var byId = index(), need = [];
     var wants = function (J) { return J[4] > 0 || J[5] > 0 || Number(J[6]) > 0 || Number(J[7]) > 0; };
+    var tiltOf = function (J) { var v = Number(J[9]) || 0; return Math.abs(v) >= 0.05 ? v : 0; };
+        // what a clip still needs. A tilted clip is rebuilt: its Crops and Transforms removed, then a Transform and a
+    // Crop added, in that order. Premiere stacks added effects in the order they come, but neither the DOM nor
+    // QE lists them in stack order (both gave Crop, Transform for a clip showing Transform, Crop), so an existing
+    // pair can't be trusted to be in the right order.
+    var missing = function (it, J) {
+        if (tiltOf(J)) return ['r', 'x', 'c'];
+        return wants(J) && !fpv_compsOf(it, 'AE.ADBE AECrop', FPV_CROP_RE).length ? ['c'] : [];
+    };
     for (i = 0; i < jobs.length; i++) {
         var f = byId[jobs[i][0]];
         out.push(f ? '' : 'error: clip not found');
-        if (f && wants(jobs[i]) && !fpv_comp(f.it, 'AE.ADBE AECrop', cropRe)) need.push(f);
+        if (f) { var ad = missing(f.it, jobs[i]); if (ad.length) need.push({ f: f, add: ad, J: jobs[i] }); }
     }
-    // the missing Crop effects, through the QE DOM (the regular API can't add effects)
-    var cropNote = '';
+    // the missing effects, through the QE DOM (the regular API can't add effects); each is added at the end
+    var addNote = '';
     if (need.length) {
         try {
             app.enableQE();
-            var eff = null, names = ['Crop', 'Recadrage'];
-            try {
-                var list = qe.project.getVideoEffectList();
-                for (var l = 0; l < list.length; l++) {
-                    if (/^(crop|recadrage|recadrer|zuschneiden|recortar|ritaglia)$/i.test(list[l])) names.unshift(list[l]);
-                }
-            } catch (e) {}
-            for (var n = 0; n < names.length && !eff; n++) {
-                try { eff = qe.project.getVideoEffectByName(names[n]); } catch (e) { eff = null; }
-            }
-            if (!eff) cropNote = 'crop effect not found';
-            else {
-                var qseq = qe.project.getActiveSequence(), qreal = {};
+            var effs = { c: fpv_qeEffect(/^(crop|recadrage|recadrer|zuschneiden|recortar|ritaglia)$/i, ['Crop', 'Recadrage']),
+                         x: fpv_qeEffect(FPV_XFORM_RE, ['Transform', 'Transformer']) };
+            if (!effs.c) addNote = 'crop effect not found';
+            var ours = function (qc) {           // a Crop or a Transform (QE component)
+                var mn = String(qc.matchName), nm = String(qc.name);
+                if (mn === 'AE.ADBE AECrop' || FPV_CROP_RE.test(nm) || FPV_XFORM_RE.test(nm)) return true;
+                for (var n = 0; n < FPV_XFORM_MN.length; n++) if (mn === FPV_XFORM_MN[n]) return true;
+                return false;
+            };
+            // one pass per step (remove, Transforms, Crops), the QE items read again for each pass (a second
+            // effect added through the same QE item was lost)
+            var kinds = ['r', 'x', 'c'];
+            for (var pk = 0; pk < kinds.length; pk++) {
+                var kind = kinds[pk];
+                var ef = effs[kind], qseq = qe.project.getActiveSequence(), qreal = {};
                 for (j = 0; j < need.length; j++) {
-                    var t = need[j].t;
-                    if (!qreal[t]) {                 // the real clips on the QE track (QE also lists the gaps as 'Empty')
+                    var wantIt = false;
+                    for (var a = 0; a < need[j].add.length; a++) if (need[j].add[a] === kind) wantIt = true;
+                    if (!wantIt) continue;
+                    if (kind !== 'r' && !ef) { if (kind === 'x') addNote = 'transform effect not found'; continue; }
+                    var t = need[j].f.t;
+                    if (!qreal[t]) {             // the real clips on the QE track (QE also lists the gaps as 'Empty')
                         qreal[t] = [];
                         var qt = qseq.getVideoTrackAt(t);
                         for (var k = 0; k < qt.numItems; k++) {
@@ -234,21 +283,29 @@ function fpv_placeAll(jobs) {
                             if (q && q.type !== 'Empty') qreal[t].push(q);
                         }
                     }
-                    var qi = qreal[t][need[j].c];
-                    if (qi) qi.addVideoEffect(eff);
+                    var qi = qreal[t][need[j].f.c];
+                    if (!qi) continue;
+                    if (kind === 'r') {
+                        for (var r_ = qi.numComponents - 1; r_ >= 0; r_--) {
+                            var qc = qi.getComponentAt(r_);
+                            if (qc && ours(qc)) qc.remove();
+                        }
+                    } else qi.addVideoEffect(ef);
                 }
             }
         } catch (e) {
-            cropNote = 'QE error: ' + e;
+            addNote = 'QE error: ' + e;
         }
-        byId = index();                          // the items carry their new effect after a fresh read
+        byId = index();                          // the items carry their new effects after a fresh read
     }
     var last = -1;
     for (i = 0; i < jobs.length; i++) if (!out[i]) last = i;
     for (i = 0; i < jobs.length; i++) {
         if (out[i]) continue;
-        var J = jobs[i], it = byId[J[0]] && byId[J[0]].it, ui = i === last, steps = [];
+        var J = jobs[i], it = byId[J[0]] && byId[J[0]].it, ui = i === last, steps = [], tilt = tiltOf(J);
         if (!it) { out[i] = 'error: clip not found'; continue; }
+        var xs = fpv_compsOf(it, FPV_XFORM_MN, FPV_XFORM_RE), cs = fpv_compsOf(it, 'AE.ADBE AECrop', FPV_CROP_RE);
+        var xf = xs.length ? xs[0] : null, cr = cs.length ? cs[0] : null;
         try {
             var mo = fpv_comp(it, 'AE.ADBE Motion', /^(motion|trajectoire)$/i);
             if (!mo) { out[i] = 'error: no Motion effect (' + fpv_listComps(it) + ')'; continue; }
@@ -257,19 +314,33 @@ function fpv_placeAll(jobs) {
                 var rp = fpv_rotProp(mo);
                 if (rp) { rp.setValue(Number(J[8]), false); steps.push('rotation ' + J[8]); }
             }
-            var cr = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
-            mo.properties[1].setValue(J[1], ui && !cr);            // Scale
+            mo.properties[1].setValue(J[1], ui && !cr);    // Scale
             steps.push('position ' + J[2] + ',' + J[3] + ' scale ' + J[1]);
         } catch (e) {
             out[i] = 'error: motion: ' + e; continue;
         }
-        if (wants(J) && !cr) { out[i] = 'placed; crop failed: ' + (cropNote || 'not added') + ' [' + fpv_listComps(it) + ']'; continue; }
+        if (tilt && (!xf || !cr)) {
+            out[i] = 'placed; tilt failed: ' + (addNote || 'not added') + ' [' + fpv_listComps(it) + ']'; continue;
+        }
+        try {                                        // the tilt on every Transform (back to 0 where the layout has none)
+            for (j = 0; j < xs.length; j++) {
+                var tp = fpv_tiltProp(xs[j].c);
+                if (tp) tp.setValue(j ? 0 : tilt, false);
+            }
+            if (tilt) steps.push('tilt ' + tilt);
+        } catch (e) {
+            out[i] = 'placed; tilt value failed: ' + e; continue;
+        }
+        for (j = 1; j < cs.length; j++) {           // only one Crop counts: any other one is set to 0
+            try { for (var s_ = 0; s_ < 4; s_++) cs[j].c.properties[s_].setValue(0, false); } catch (e) {}
+        }
+        if (wants(J) && !cr) { out[i] = 'placed; crop failed: ' + (addNote || 'not added') + ' [' + fpv_listComps(it) + ']'; continue; }
         if (cr) {                                    // the four sides (also back to 0 where the layout has none)
             try {
-                cr.properties[0].setValue(Number(J[7]) || 0, false);   // Left
-                cr.properties[1].setValue(Number(J[4]) || 0, false);   // Top
-                cr.properties[2].setValue(Number(J[5]) || 0, false);   // Right
-                cr.properties[3].setValue(Number(J[6]) || 0, ui);      // Bottom (the last one redraws the screen)
+                cr.c.properties[0].setValue(Number(J[7]) || 0, false);   // Left
+                cr.c.properties[1].setValue(Number(J[4]) || 0, false);   // Top
+                cr.c.properties[2].setValue(Number(J[5]) || 0, false);   // Right
+                cr.c.properties[3].setValue(Number(J[6]) || 0, ui);      // Bottom (the last one redraws the screen)
                 steps.push('crop ' + J[4] + ' ' + J[5] + ' ' + (J[6] || 0) + ' ' + (J[7] || 0));
             } catch (e) {
                 out[i] = 'placed; crop values failed: ' + e; continue;
